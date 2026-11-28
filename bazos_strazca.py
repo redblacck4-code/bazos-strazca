@@ -316,7 +316,8 @@ def too_cheap_console(name, value, price, text=""):
     return price < 0.4 * value or bool(GAME_DESC.search(text or ""))
 BUNDLE = re.compile(r"\+|konzol|\bs\s+hr|\ba\s+hr|\bplus\b", re.I)
 # Dedikované hľadania, aby sa konzoly nestratili medzi ostatnými inzerátmi
-CONSOLE_SEARCHES = ["ps5", "playstation 5", "steam deck", "switch oled", "switch 2", "dualsense", "ovládač ps5", "xbox series x"]
+CONSOLE_SEARCHES = ["ps5", "playstation 5", "dualsense", "ovládač ps5", "xbox series x"]
+SKIP_MODELS = ("Nintendo", "Steam Deck")      # predávajú sa veľmi pomaly – nesledujeme
 # Ďalšie cielené hľadania: (sekcia Bazoša, dotaz)
 EXTRA_SEARCHES = [("mobil", "apple watch"), ("mobil", "garmin"), ("mobil", "galaxy s2"), ("pc", "macbook pro"), ("pc", "mac mini"), ("pc", "imac")]
 DRONES_ON = os.getenv("DRONES_ON", "0") == "1"           # drony DJI vypnuté
@@ -584,6 +585,8 @@ def estimate(title, text, raw=False):
     r = _estimate_raw(title, text)
     if r and r[0].startswith("DJI") and not DRONES_ON:
         return None                                     # drony nesledujeme
+    if r and r[0].startswith(SKIP_MODELS):
+        return None                                     # Nintendo, Steam Deck – takmer sa nepredávajú
     if r and not raw:
         mp = market_prices().get(r[0])
         if mp:
@@ -1138,9 +1141,7 @@ VINTED_QUERIES = [
     ("playstation 5", 450, 150),
     ("ps5", 450, 150),             # veľa ľudí píše len "PS5" / "Ps 5"
     ("ps 5", 450, 150),
-    ("nintendo switch", 400, 100),
     ("xbox series x", 400, 120),
-    ("steam deck", 600, 150),
 ]
 VINTED_SK_ONLY = re.compile(r"macbook", re.I)      # tieto len zo Slovenska
 _vdet = {"country": None}
@@ -1422,8 +1423,7 @@ SEARCH_ROTATION = [("mobil", f"iphone {n}", 80) for n in range(12, 19)] + [
     ("mobil", "galaxy s26", 80), ("mobil", "galaxy z fold", 150), ("mobil", "galaxy z flip", 80),
     ("mobil", "apple watch", 50), ("mobil", "garmin", 80),
     ("pc", "macbook air", 150), ("pc", "macbook pro", 150), ("pc", "mac mini", 150), ("pc", "imac", 150),
-    ("pc", "ps5", 120), ("pc", "playstation 5", 120), ("pc", "xbox series x", 120), ("pc", "nintendo switch", 80),
-    ("pc", "steam deck", 120)]
+    ("pc", "ps5", 120), ("pc", "playstation 5", 120), ("pc", "xbox series x", 120)]
 SEARCH_PER_CYCLE = int(os.getenv("SEARCH_PER_CYCLE", "4"))   # koľko hľadaní v jednom kole (~1 min) -> celé kolo ~6 min
 SEARCH_MAX_PAGES = 4                                         # hlbšie strany len keď sú na nich nové inzeráty
 OLD_ID_GAP = 30000           # inzerát starší ako ~20 h, ktorý bot nikdy nevidel (z hľadania) -> len zapamätať, neposielať
