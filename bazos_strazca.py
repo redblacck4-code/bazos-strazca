@@ -775,6 +775,24 @@ def evaluate(item, text, repair_ok=None):
 SIGNATURE = os.getenv("SELLER_NAME", "Andrej")
 
 
+# ---- „Skús zjednať“: kusy tesne pod hranicou zisku, kde je predajca ochotný pustiť
+NEGOTIATE_GAP = int(os.getenv("NEGOTIATE_GAP", "50"))      # o koľko € môže chýbať do hranice
+NEGOTIATE_RE = re.compile(r"dohod|rokova|zjedna|\bjedna[tť]|zľav|zlav|nie\s+je\s+konečn|nie\s+je\s+konecn|"
+                          r"ponúknite|ponuknite|vaše\s+ponuky|vase\s+ponuky|rýchl\w*\s+jednan|rychl\w*\s+jednan|\bvb\b|"
+                          r"súrne|surne|urgent|musím\s+predať|musim\s+predat|sťahovan|stahovan", re.I)
+
+
+def negotiable(prev, price, text):
+    """Predajca už zlacnil, alebo v inzeráte píše, že sa dá dohodnúť."""
+    return (prev is not None and price < prev) or bool(NEGOTIATE_RE.search(text or ""))
+
+
+def negotiate_offer(price, missing):
+    """Cena, pri ktorej by to už bol obchod (zaokrúhlené nadol na 5 €). None = nereálna ponuka."""
+    offer = int((price - missing) // 5 * 5)
+    return offer if offer >= 0.82 * price else None
+
+
 def offer_price(price):
     """Ponuka ~10 % pod cenou, zaokrúhlená na 5 €."""
     return max(5, int(round(price * 0.9 / 5.0)) * 5)
@@ -1588,8 +1606,9 @@ def main():
                 t0 = f"{it['title']} {it['snippet']}"
                 headroom = 0 if mem_known(quick[0], t0) else (120 if quick[0].startswith("MacBook") else 40)
                 qv = quick[1] + mem_adjust(quick[0], t0)[0] + headroom
-            if not quick or qv * SELL_FACTOR - it["price"] - travel < required_profit(qv, quick[0]):
-                continue                      # ani bez opráv to nevychádza
+            gap = NEGOTIATE_GAP if quick and negotiable(prev, it["price"], f"{it['title']} {it['snippet']}") else 0
+            if not quick or qv * SELL_FACTOR - it["price"] - travel < required_profit(qv, quick[0]) - gap:
+                continue                      # ani bez opráv to nevychádza (pri zjednávaní s rezervou)
             if text is None:
                 text = detail_text(it["url"])
             if not text and interrupted():
@@ -1604,10 +1623,19 @@ def main():
                     ev["notes"].append("⚠️ iba osobný odber")
             to_repair = bool(ev and ev.get("broken") and REPAIR_ON)
             need = REPAIR_MIN_PROFIT if to_repair else (required_profit(ev["value"], ev["name"]) if ev else 0)
-            if not ev or ev["profit"] < need:
+            icon = "🔧" if to_repair else "💰"
+            if ev and ev["profit"] < need:
+                offer = negotiate_offer(it["price"], need - ev["profit"])
+                if not to_repair and offer and ev["profit"] >= need - NEGOTIATE_GAP and negotiable(prev, it["price"], text):
+                    icon = "💬"
+                    why = "už zlacnil" if prev is not None and it["price"] < prev else "píše, že sa dá dohodnúť"
+                    ev["notes"].insert(0, f"⚠️ skús zjednať na {offer} € (predajca {why}) – potom zisk ~{need} €")
+                else:
+                    continue
+            if not ev:
                 continue
             tag = {"posta": " 📦", "znami": " 🤝BA", "kosice": " 🤝KE"}.get(mode, "")
-            if send_telegram(compact_alert("🔧" if to_repair else "💰", ev["name"], it["price"], ev["profit"], ev["value"],
+            if send_telegram(compact_alert(icon, ev["name"], it["price"], ev["profit"], ev["value"],
                                            it["url"], short_loc(it["loc"]) + tag, short_notes(ev["notes"]), prev, it["id"]),
                              preview=it["url"], opravy=to_repair):
                 alerts += 1
