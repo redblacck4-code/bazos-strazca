@@ -28,7 +28,7 @@ for q, max_price, *mn in b.VINTED_QUERIES:
         price = b._money(x["total_item_price"] or x["price"])
         tot = price + b.VINTED_SHIP
         profit = round(value * b.SELL_FACTOR - tot)
-        need = max(b.VINTED_MIN_PROFIT, b.required_profit(value, name))
+        need = b.vinted_need(value, name)
         why = []
         if b.VINTED_ACC.search(title) or (name.startswith(("iPhone", "Galaxy")) and "Model:" not in full) \
                 or b.TITLE_PHOTO.search(title) or b.TITLE_PHOTO.search(full) or price < 0.55 * value \

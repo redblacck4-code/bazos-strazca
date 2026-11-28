@@ -321,7 +321,9 @@ SKIP_MODELS = ("Nintendo", "Steam Deck")      # predávajú sa veľmi pomaly –
 # Ďalšie cielené hľadania: (sekcia Bazoša, dotaz)
 EXTRA_SEARCHES = [("mobil", "apple watch"), ("mobil", "garmin"), ("mobil", "galaxy s2"), ("pc", "macbook pro"), ("pc", "mac mini"), ("pc", "imac")]
 DRONES_ON = os.getenv("DRONES_ON", "0") == "1"           # drony DJI vypnuté
-GARMIN_MIN_PROFIT = int(os.getenv("GARMIN_MIN_PROFIT", "150"))   # Garmin len keď je fakt výhodný (predáva sa pomalšie)
+GARMIN_MIN_PROFIT = int(os.getenv("GARMIN_MIN_PROFIT", "100"))   # Garmin: hodinky sú lacnejšie – 100 € je reálna hranica
+WATCH_MIN_PROFIT = int(os.getenv("WATCH_MIN_PROFIT", "80"))       # Apple Watch: 80 €
+GARMIN_SLOW_EXTRA = int(os.getenv("GARMIN_SLOW_EXTRA", "30"))     # Epix, Venu, Instinct: +30 € (predávajú sa pomalšie)
 # Príslušenstvo – v NADPISE znamená, že to nie je samotné zariadenie
 ACCESSORY = re.compile(
     # nadpis ZAČÍNA príslušenstvom ("Batéria DJI Mini 3", "Stojan na Mac mini")
@@ -406,7 +408,12 @@ def console_extras(name, text):
 
 
 def required_profit(value, name=""):
-    """Minimálny zisk: 100 €, pri drahých veciach aspoň 10 % z ceny; Garmin aspoň 150 €; pomaly predajné +40 €."""
+    """Minimálny zisk: 100 €, pri drahých veciach aspoň 10 % z ceny; pomaly predajné +40 €.
+    Hodinky majú vlastnú hranicu: Apple Watch 80 €, Garmin 100 € (Epix/Venu/Instinct 130 €)."""
+    if name.startswith("Apple Watch"):
+        return max(WATCH_MIN_PROFIT, round(value * MIN_PROFIT_PCT))
+    if name.startswith("Garmin"):
+        return max(GARMIN_MIN_PROFIT, round(value * MIN_PROFIT_PCT)) + (GARMIN_SLOW_EXTRA if SLOW_RE.search(name) else 0)
     if value < 250:
         need = max(MIN_PROFIT_ABS, min(MIN_PROFIT, round(value * 0.3)))
     else:
@@ -1380,6 +1387,13 @@ def _vinted_desc(url):
 
 
 VINTED_MIN_PROFIT = int(os.getenv("VINTED_MIN_PROFIT", "100"))    # na Vinted prísnejšie – kupuješ naslepo
+
+
+def vinted_need(value, name):
+    """Hodinky majú vlastnú (nižšiu) hranicu aj na Vinted, ostatné aspoň VINTED_MIN_PROFIT."""
+    if name.startswith(("Apple Watch", "Garmin")):
+        return required_profit(value, name)
+    return max(VINTED_MIN_PROFIT, required_profit(value, name))
 VINTED_MAX_ALERTS = int(os.getenv("VINTED_MAX_ALERTS", "3"))     # max. počet tipov z jedného prechodu
 VINTED_MAX_RATIO = 0.75        # cena s poštovným najviac 75 % bežnej ceny
 VINTED_BAD = re.compile(
@@ -1460,7 +1474,7 @@ def process_vinted(state):
             total = price + VINTED_SHIP
             if price < 0.55 * quick[1] or total > VINTED_MAX_RATIO * quick[1]:
                 continue
-            if quick[1] * SELL_FACTOR - total < max(VINTED_MIN_PROFIT, required_profit(quick[1], quick[0])):
+            if quick[1] * SELL_FACTOR - total < vinted_need(quick[1], quick[0]):
                 continue
             url = x.get("url") or f"{VINTED_BASE}/items/{x.get('id')}"
             desc, reviews = _vinted_detail(url)
@@ -1481,7 +1495,7 @@ def process_vinted(state):
             if too_cheap_console(quick[0], quick[1], total, text) or is_accessory_or_bundle(quick[0], title, total, quick[1]):
                 continue
             ev = evaluate(item, text, repair_ok=False)
-            if not ev or ev["profit"] < max(VINTED_MIN_PROFIT, required_profit(ev["value"], ev["name"])) or any("GB neuvedené" in n for n in ev["notes"]):
+            if not ev or ev["profit"] < vinted_need(ev["value"], ev["name"]) or any("GB neuvedené" in n for n in ev["notes"]):
                 continue
             if any(k in n for n in ev["notes"] for k in ("displej", "zadné sklo", "neoriginálny")):
                 continue
