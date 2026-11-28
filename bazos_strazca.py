@@ -657,6 +657,67 @@ def _estimate_raw(title, text):
     return None
 
 
+# ---- pamäť MacBookov a Samsungov (bežná cena platí pre základnú konfiguráciu)
+_RAM = re.compile(r"\b(8|16|18|24|32|36|48|64)\s?gb\s*(ram|rám|unified|/|,|\s*a\b)|\b(8|16|18|24|32|36|48|64)\s*/\s*(256|512|1|2)\b", re.I)
+_SSD = re.compile(r"\b(256|512)\s?gb\s*(ssd|disk|úložisk|ulozisk)?|\b([124])\s?tb\b", re.I)
+_SAM_GB = re.compile(r"\b(128|256|512)\s?gb|\b(1)\s?tb\b", re.I)
+
+
+def mem_info(name, t):
+    """(ram, ssd v GB) pre MacBook, (None, kapacita) pre Samsung; None = neuvedené."""
+    if name.startswith("MacBook"):
+        r = _RAM.search(t)
+        ram = int(r.group(1) or r.group(3)) if r else None
+        d = _SSD.search(t)
+        ssd = int(d.group(1)) if d and d.group(1) else (int(d.group(3)) * 1024 if d else None)
+        if ssd is None and r and r.group(4):
+            ssd = int(r.group(4)) * (1024 if r.group(4) in ("1", "2") else 1)
+        return ram, ssd
+    if name.startswith("Galaxy"):
+        g = _SAM_GB.search(t)
+        return None, (1024 if g and g.group(2) else int(g.group(1))) if g else None
+    return None, None
+
+
+def mem_known(name, t):
+    ram, ssd = mem_info(name, t)
+    if name.startswith("MacBook"):
+        return ram is not None and ssd is not None
+    if name.startswith("Galaxy"):
+        return ssd is not None
+    return True
+
+
+def mem_adjust(name, t):
+    """Príplatok/zrážka k bežnej cene podľa pamäte + poznámka. Neuvedené = základná konfigurácia."""
+    ram, ssd = mem_info(name, t)
+    adj, note = 0, []
+    if name.startswith("MacBook"):
+        pro = re.search(r"Pro/Max|M[1-5] Pro", name)
+        base_ram = 16 if (pro or re.search(r"M[45]", name)) else 8
+        base_ssd = 512 if (pro or name.startswith("MacBook Pro 14")) else 256
+        if ram and ram > base_ram:
+            adj += {16: 60, 18: 60, 24: 90, 32: 120, 36: 120}.get(ram, 150) if base_ram == 8 else \
+                   {24: 60, 32: 90, 36: 90}.get(ram, 120)
+        if ssd and ssd > base_ssd:
+            adj += 60 if ssd == base_ssd * 2 else (120 if ssd == base_ssd * 4 else 180)
+        if ram or ssd:
+            note.append(f"{ram or '?'} GB RAM / {('%d TB' % (ssd // 1024)) if ssd and ssd >= 1024 else (str(ssd) + ' GB' if ssd else '?')}"
+                        + (f" (+{adj} €)" if adj else ""))
+        else:
+            note.append("RAM/SSD neuvedené – rátam so základnou")
+    elif name.startswith("Galaxy") and not re.search(r"Fold|Flip", name):
+        base = 128 if " FE" in name else 256
+        if ssd:
+            adj = {128: -30, 256: 0, 512: 40, 1024: 90}.get(ssd, 0) - (0 if base == 256 else {128: -30, 256: 0}.get(base, 0))
+            if base == 128 and ssd == 256:
+                adj = 30
+            note.append(f"{ssd if ssd < 1024 else 1024} GB" + (f" ({'+' if adj > 0 else ''}{adj} €)" if adj else ""))
+        else:
+            note.append("kapacita neuvedená – rátam s 256 GB" if base == 256 else "kapacita neuvedená")
+    return adj, note
+
+
 def evaluate(item, text, repair_ok=None):
     """repair_ok: povoliť opraviteľné vady (Face ID, kamera…) – pre kanál na opravy. None = podľa nastavenia."""
     if repair_ok is None:
@@ -670,6 +731,9 @@ def evaluate(item, text, repair_ok=None):
     if not est:
         return None
     name, value, notes = est
+    madj, mnote = mem_adjust(name, full)
+    value += madj
+    notes += mnote
     if too_cheap_console(name, value, item["price"], text):
         return None
     if is_accessory_or_bundle(name, item["title"], item["price"], value):
@@ -847,7 +911,8 @@ def short_loc(loc):
 
 def short_notes(notes):
     """Len to, čo mení rozhodnutie: varovania, opravy, batéria, neuvedené GB."""
-    keep = [n for n in notes if "⚠️" in n or "(−" in n or n.startswith("batéria") or "GB neuvedené" in n]
+    keep = [n for n in notes if "⚠️" in n or "(−" in n or "(+" in n or "(-" in n or n.startswith("batéria")
+            or "GB neuvedené" in n or "neuvedené" in n]
     return "; ".join(keep)
 
 
@@ -1519,7 +1584,11 @@ def main():
             if quick and (too_cheap_console(quick[0], quick[1], it["price"], it["snippet"])
                           or is_accessory_or_bundle(quick[0], it["title"], it["price"], quick[1])):
                 continue
-            if not quick or quick[1] * SELL_FACTOR - it["price"] - travel < required_profit(quick[1], quick[0]):
+            if quick:                         # pamäť z nadpisu; ak chýba, rátaj s možným príplatkom a over v inzeráte
+                t0 = f"{it['title']} {it['snippet']}"
+                headroom = 0 if mem_known(quick[0], t0) else (120 if quick[0].startswith("MacBook") else 40)
+                qv = quick[1] + mem_adjust(quick[0], t0)[0] + headroom
+            if not quick or qv * SELL_FACTOR - it["price"] - travel < required_profit(qv, quick[0]):
                 continue                      # ani bez opráv to nevychádza
             if text is None:
                 text = detail_text(it["url"])
