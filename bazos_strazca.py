@@ -250,11 +250,16 @@ _NEG = re.compile(r"(\bnie\b|\bnikdy\b|\bnebol\w*|\bnebola\b|\bnebolo\b|\bbez\b|
                   r"\bneboli\b|\bnik\w*|\bnehrozí\b|\bno\b)[^.,;!?]{0,25}$", re.I)
 
 
+_NEG_IN = re.compile(r"\b(bez|nie|ani|nemá|nema|žiadn\w*|ziadn\w*|nikdy)\b", re.I)
+
+
 def neg_search(rx, text):
-    """Ako rx.search, ale ignoruje zhody so záporom pred nimi ("nebol pod vodou", "nikdy nepraskol")."""
+    """Ako rx.search, ale ignoruje zhody so záporom pred nimi ("nebol pod vodou", "nikdy nepraskol")
+    aj vo vnútri zhody ("displej bez poškodenia", "displej nie je prasknutý")."""
     for m in rx.finditer(text):
-        if not _NEG.search(text[max(0, m.start() - 30):m.start()]):
-            return m
+        if _NEG.search(text[max(0, m.start() - 30):m.start()]) or _NEG_IN.search(m.group(0)):
+            continue
+        return m
     return None
 # "Predávam fotku telefónu, nie telefón", "len krabica" a pod. (SK/CZ/PL/EN/DE/IT/FR/ES)
 PHOTO_SCAM = re.compile(
@@ -665,8 +670,8 @@ def _estimate_raw(title, text):
 
 
 # ---- pamäť MacBookov a Samsungov (bežná cena platí pre základnú konfiguráciu)
-_RAM = re.compile(r"\b(8|16|18|24|32|36|48|64)\s?gb\s*(ram|rám|unified|/|,|\s*a\b)|\b(8|16|18|24|32|36|48|64)\s*/\s*(256|512|1|2)\b", re.I)
-_SSD = re.compile(r"\b(256|512)\s?gb\s*(ssd|disk|úložisk|ulozisk)?|\b([124])\s?tb\b", re.I)
+_RAM = re.compile(r"\b(8|16|18|24|32|36|48|64)\s?gb?\s*(ram|rám|unified|/|,|\s*a\b)|\b(8|16|18|24|32|36|48|64)\s*/\s*(256|512|1|2)(?!\d)", re.I)
+_SSD = re.compile(r"\b(256|512)\s?gb\s*(ssd|disk|úložisk|ulozisk)?|\b(256|512)\s?g\s*(ssd|disk)|\b([124])\s?tb\b", re.I)
 _SAM_GB = re.compile(r"\b(128|256|512)\s?gb|\b(1)\s?tb\b", re.I)
 
 
@@ -676,7 +681,7 @@ def mem_info(name, t):
         r = _RAM.search(t)
         ram = int(r.group(1) or r.group(3)) if r else None
         d = _SSD.search(t)
-        ssd = int(d.group(1)) if d and d.group(1) else (int(d.group(3)) * 1024 if d else None)
+        ssd = (int(d.group(1) or d.group(3)) if d.group(1) or d.group(3) else int(d.group(5)) * 1024) if d else None
         if ssd is None and r and r.group(4):
             ssd = int(r.group(4)) * (1024 if r.group(4) in ("1", "2") else 1)
         return ram, ssd
@@ -761,7 +766,10 @@ def evaluate(item, text, repair_ok=None):
         notes.append(f"⚠️ vada – Face ID/kamera/nabíjanie… over (−{REPAIR_FAULT_COST} €)")
         broken = True
     bats = [int(b) for b in BAT_RE.findall(full) if 50 <= int(b) <= 100]
-    if bats and bats[0] < REPAIR_BAT_LIMIT:
+    phone = name.startswith(("iPhone", "Galaxy"))
+    if bats and not phone:
+        notes.append(f"batéria {bats[0]} %" + (" – over" if bats[0] < 80 else ""))   # MacBook/hodinky: batéria nie je oprava
+    elif bats and bats[0] < REPAIR_BAT_LIMIT:
         repair += REPAIR_BAT_COST
         notes.append(f"batéria {bats[0]} % (−{REPAIR_BAT_COST} €)")
         broken = True
