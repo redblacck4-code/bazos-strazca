@@ -1535,6 +1535,77 @@ OLD_ID_GAP = 30000           # inzerát starší ako ~20 h, ktorý bot nikdy nev
 STATE_MAX = 60000
 _search_i = 0
 
+def handle_items(items, state, depth, max_id, first_run):
+    """Vyhodnotí inzeráty zo zoznamu a pošle upozornenia. Vráti (počet upozornení, prerušiť?)."""
+    alerts = 0
+    for it in items:
+        prev = state.get(it["id"])
+        if prev is not None and it["price"] >= prev:
+            continue                      # už videné a nezlacnelo
+        state[it["id"]] = it["price"]
+        if depth and prev is None and it["id"].isdigit() and int(it["id"]) < max_id - OLD_ID_GAP:
+            continue                      # starý inzerát z hľadania (napr. pri prvom spustení) – len zapamätaj
+        if prev is not None and not DROP_ALERTS:
+            continue                      # zlacnený starý inzerát = nikto nemal záujem, neposielaj
+        if first_run:
+            continue                      # úplne prvý beh: len si zapamätaj, nespamuj starými inzerátmi
+        reg = region(it["loc"])
+        if not reg or it["price"] <= 0:
+            continue
+        area, travel, _, mode = reg
+        quick = estimate(it["title"], it["snippet"])
+        text = None
+        if not quick and it["price"] >= 80 and BRAND_HINT.search(normalize(it["title"] + " " + it["snippet"])):
+            text = detail_text(it["url"])          # model je len v celom popise ("Predám iPhone, model 15 Pro…")
+            if not text and interrupted():
+                forget(state, it["id"], prev)
+                return alerts, True
+            quick = estimate(it["title"], text) if text else None
+        if quick and (too_cheap_console(quick[0], quick[1], it["price"], it["snippet"])
+                      or is_accessory_or_bundle(quick[0], it["title"], it["price"], quick[1])):
+            continue
+        if quick:                         # pamäť z nadpisu; ak chýba, rátaj s možným príplatkom a over v inzeráte
+            t0 = f"{it['title']} {it['snippet']}"
+            headroom = 0 if mem_known(quick[0], t0) else (120 if quick[0].startswith("MacBook") else 40)
+            qv = quick[1] + mem_adjust(quick[0], t0)[0] + headroom
+        gap = NEGOTIATE_GAP if quick and negotiable(prev, it["price"], f"{it['title']} {it['snippet']}") else 0
+        if not quick or qv * SELL_FACTOR - it["price"] - travel < required_profit(qv, quick[0]) - gap:
+            continue                      # ani bez opráv to nevychádza (pri zjednávaní s rezervou)
+        if text is None:
+            text = detail_text(it["url"])
+        if not text and interrupted():
+            forget(state, it["id"], prev)          # detail sa nenačítal pre výpadok – skús v ďalšom kole
+            return alerts, True
+        text = text or it["snippet"]
+        time.sleep(1)
+        ev = evaluate(it, text)
+        if ev:
+            ev["profit"] -= travel
+            if mode == "posta" and re.search(r"(iba|len|výhradne)\s+osobn|osobný\s+odber\s+(iba|len)", text, re.I):
+                ev["notes"].append("⚠️ iba osobný odber")
+        to_repair = bool(ev and ev.get("broken") and REPAIR_ON)
+        need = REPAIR_MIN_PROFIT if to_repair else (required_profit(ev["value"], ev["name"]) if ev else 0)
+        icon = "🔧" if to_repair else "💰"
+        if ev and ev["profit"] < need:
+            offer = negotiate_offer(it["price"], need - ev["profit"])
+            if not to_repair and offer and ev["profit"] >= need - NEGOTIATE_GAP and negotiable(prev, it["price"], text):
+                icon = "💬"
+                why = "už zlacnil" if prev is not None and it["price"] < prev else "píše, že sa dá dohodnúť"
+                ev["notes"].insert(0, f"⚠️ skús zjednať na {offer} € (predajca {why}) – potom zisk ~{need} €")
+            else:
+                continue
+        if not ev:
+            continue
+        tag = {"posta": " 📦", "znami": " 🤝BA", "kosice": " 🤝KE"}.get(mode, "")
+        if send_telegram(compact_alert(icon, ev["name"], it["price"], ev["profit"], ev["value"],
+                                       it["url"], short_loc(it["loc"]) + tag, short_notes(ev["notes"]), prev, it["id"]),
+                         preview=it["url"], opravy=to_repair):
+            alerts += 1
+        else:
+            forget(state, it["id"], prev)          # neodišlo – pošle sa v ďalšom kole
+    return alerts, False
+
+
 # --------------------------------------------------------------------- main
 _cycle = 0
 _last_targeted = 0.0
@@ -1598,71 +1669,10 @@ def main():
             done_secs.add(sec)
         if depth and len(items) >= 20 and not few_new(items, state) and depth < (3 if catchup else SEARCH_MAX_PAGES):
             pages.append((sec, query, f"{depth * 20}/", depth + 1))   # nové aj na ďalšej strane hľadania – pokračuj
-        for it in items:
-            prev = state.get(it["id"])
-            if prev is not None and it["price"] >= prev:
-                continue                      # už videné a nezlacnelo
-            state[it["id"]] = it["price"]
-            if depth and prev is None and it["id"].isdigit() and int(it["id"]) < max_id - OLD_ID_GAP:
-                continue                      # starý inzerát z hľadania (napr. pri prvom spustení) – len zapamätaj
-            if prev is not None and not DROP_ALERTS:
-                continue                      # zlacnený starý inzerát = nikto nemal záujem, neposielaj
-            if first_run:
-                continue                      # úplne prvý beh: len si zapamätaj, nespamuj starými inzerátmi
-            reg = region(it["loc"])
-            if not reg or it["price"] <= 0:
-                continue
-            area, travel, _, mode = reg
-            quick = estimate(it["title"], it["snippet"])
-            text = None
-            if not quick and it["price"] >= 80 and BRAND_HINT.search(normalize(it["title"] + " " + it["snippet"])):
-                text = detail_text(it["url"])          # model je len v celom popise ("Predám iPhone, model 15 Pro…")
-                if not text and interrupted():
-                    forget(state, it["id"], prev)
-                    break
-                quick = estimate(it["title"], text) if text else None
-            if quick and (too_cheap_console(quick[0], quick[1], it["price"], it["snippet"])
-                          or is_accessory_or_bundle(quick[0], it["title"], it["price"], quick[1])):
-                continue
-            if quick:                         # pamäť z nadpisu; ak chýba, rátaj s možným príplatkom a over v inzeráte
-                t0 = f"{it['title']} {it['snippet']}"
-                headroom = 0 if mem_known(quick[0], t0) else (120 if quick[0].startswith("MacBook") else 40)
-                qv = quick[1] + mem_adjust(quick[0], t0)[0] + headroom
-            gap = NEGOTIATE_GAP if quick and negotiable(prev, it["price"], f"{it['title']} {it['snippet']}") else 0
-            if not quick or qv * SELL_FACTOR - it["price"] - travel < required_profit(qv, quick[0]) - gap:
-                continue                      # ani bez opráv to nevychádza (pri zjednávaní s rezervou)
-            if text is None:
-                text = detail_text(it["url"])
-            if not text and interrupted():
-                forget(state, it["id"], prev)          # detail sa nenačítal pre výpadok – skús v ďalšom kole
-                break
-            text = text or it["snippet"]
-            time.sleep(1)
-            ev = evaluate(it, text)
-            if ev:
-                ev["profit"] -= travel
-                if mode == "posta" and re.search(r"(iba|len|výhradne)\s+osobn|osobný\s+odber\s+(iba|len)", text, re.I):
-                    ev["notes"].append("⚠️ iba osobný odber")
-            to_repair = bool(ev and ev.get("broken") and REPAIR_ON)
-            need = REPAIR_MIN_PROFIT if to_repair else (required_profit(ev["value"], ev["name"]) if ev else 0)
-            icon = "🔧" if to_repair else "💰"
-            if ev and ev["profit"] < need:
-                offer = negotiate_offer(it["price"], need - ev["profit"])
-                if not to_repair and offer and ev["profit"] >= need - NEGOTIATE_GAP and negotiable(prev, it["price"], text):
-                    icon = "💬"
-                    why = "už zlacnil" if prev is not None and it["price"] < prev else "píše, že sa dá dohodnúť"
-                    ev["notes"].insert(0, f"⚠️ skús zjednať na {offer} € (predajca {why}) – potom zisk ~{need} €")
-                else:
-                    continue
-            if not ev:
-                continue
-            tag = {"posta": " 📦", "znami": " 🤝BA", "kosice": " 🤝KE"}.get(mode, "")
-            if send_telegram(compact_alert(icon, ev["name"], it["price"], ev["profit"], ev["value"],
-                                           it["url"], short_loc(it["loc"]) + tag, short_notes(ev["notes"]), prev, it["id"]),
-                             preview=it["url"], opravy=to_repair):
-                alerts += 1
-            else:
-                forget(state, it["id"], prev)          # neodišlo – pošle sa v ďalšom kole
+        a, stop = handle_items(items, state, depth, max_id, first_run)
+        alerts += a
+        if stop:
+            break
         if interrupted():
             break
         time.sleep(1.5)
@@ -1683,6 +1693,35 @@ def main():
     _day["alerts"] += alerts
     blocked = " · Bazoš brzdí, pauza" if time.time() < _blocked_until else ""
     print(f"{time.strftime('%d.%m. %H:%M')} Hotovo. Upozornení: {alerts}{' (prvý beh)' if first_run else ''}{blocked}")
+
+
+FAST_SEC = int(os.getenv("FAST_SEC", "20"))     # rýchla kontrola 1. strany najnovších (mobil + pc) každých X s; 0 = vypnuté
+
+
+def fast_check():
+    """Medzi veľkými kolami: len prvá strana najnovších inzerátov v sekciách – nové kúsky pošle do ~20 s."""
+    if time.time() < _blocked_until or _offline[0] or _catchup[0]:
+        return
+    state = load_state()
+    if not state:
+        return
+    nums = [int(k) for k in state if k.isdigit()]
+    max_id = max(nums) if nums else 0
+    alerts = 0
+    for sec in SECTIONS:
+        base = f"https://{sec}.bazos.sk"
+        html = fetch(f"{base}/?hledat=&{LOC}cenaod=50&cenado=")
+        if not html:
+            break
+        items = parse_list(html, base)
+        a, stop = handle_items(items, state, 0, max_id, False)
+        alerts += a
+        if stop:
+            break
+    save_state(state)
+    if alerts:
+        _day["alerts"] += alerts
+        print(f"{time.strftime('%d.%m. %H:%M')} Rýchla kontrola: upozornení {alerts}")
 
 
 BREAK_CHANCE = float(os.getenv("BREAK_CHANCE", "0"))      # prestávky vypnuté – dobré ponuky miznú do pár minút
@@ -1764,9 +1803,16 @@ def loop(interval):
                 wait = random.uniform(2, 4) * 60                                 # občasná dlhšia prestávka
                 print(f"{time.strftime('%d.%m. %H:%M')} Prestávka {wait // 60:.0f} min")
             end = time.time() + max(10, wait)
+            last_fast = time.time()
             while time.time() < end:                    # medzi behmi Bazoša kontroluj Vinted častejšie
                 heartbeat()
                 vinted_tick()
+                if FAST_SEC and time.time() - last_fast >= FAST_SEC * random.uniform(0.85, 1.15) and end - time.time() > 8:
+                    last_fast = time.time()
+                    try:
+                        fast_check()                    # najnovšie inzeráty – rýchla cesta
+                    except Exception as e:
+                        print(f"[!] rýchla kontrola: {e}", file=sys.stderr)
                 time.sleep(max(1, min(5, end - time.time())))
         except KeyboardInterrupt:
             raise
