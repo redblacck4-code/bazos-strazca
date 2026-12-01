@@ -529,12 +529,37 @@ def parse_list(html, base):
     return out
 
 
-def detail_text(url):
+_detail_cache = {}
+
+
+def detail_page(url):
+    """(text popisu, lokalita) z detailu inzerátu; 10 min si pamätá, aby sa ten istý inzerát nesťahoval dvakrát."""
+    c = _detail_cache.get(url)
+    if c and time.time() - c[0] < 600:
+        return c[1], c[2]
     html = fetch(url)
     if not html:
-        return ""
-    d = BeautifulSoup(html, "html.parser").select_one(".popisdetail")
-    return re.sub(r"\s+", " ", d.get_text(" ", strip=True)) if d else ""
+        return "", ""
+    soup = BeautifulSoup(html, "html.parser")
+    d = soup.select_one(".popisdetail")
+    text = re.sub(r"\s+", " ", d.get_text(" ", strip=True)) if d else ""
+    loc = ""
+    full = soup.get_text(" ", strip=True)
+    m = re.search(r"Lokalita:?\s*(.{0,80})", full)
+    if m:
+        psc = re.search(r"(\d{3})\s?(\d{2})", m.group(1))
+        if psc:
+            town = re.sub(r"[\d:]+", " ", m.group(1)[psc.end():psc.end() + 40]).split("  ")[0].strip()
+            town = re.split(r"\s(Videlo|Vidělo|Meno|Cena|Pridané)\b", town)[0].strip() or "?"
+            loc = f"{town} {psc.group(1)} {psc.group(2)}"
+    if len(_detail_cache) > 300:
+        _detail_cache.clear()
+    _detail_cache[url] = (time.time(), text, loc)
+    return text, loc
+
+
+def detail_text(url):
+    return detail_page(url)[0]
 
 
 # Okresy, ktoré bot vynecháva: Komárno, Dunajská Streda, Rimavská Sobota, Lučenec, Rožňava
@@ -1663,7 +1688,12 @@ def handle_items(items, state, depth, max_id, first_run):
         if not ev:
             continue
         tag = {"posta": " 📦", "znami": " 🤝BA", "kosice": " 🤝KE"}.get(mode, "")
-        an = age_note(it["id"]) if prev is None else None
+        an = None
+        if prev is None and it.get("pub"):
+            a = max(0, round(time.time() - it["pub"]))
+            an = f"⏱ pridané pred {a} s" if a < 120 else (f"⏱ pridané pred {round(a / 60)} min" if a < 6 * 3600 else None)
+        elif prev is None:
+            an = age_note(it["id"])
         if an:
             ev["notes"].append(an)
         if send_telegram(compact_alert(icon, ev["name"], it["price"], ev["profit"], ev["value"],
@@ -1719,7 +1749,11 @@ def main():
     max_id = max(nums) if nums else 0
 
     done_secs = set()                 # sekcie, kde sme už narazili na videné inzeráty
-    _fast["last"] = time.time()          # veľké kolo začína 1. stranou najnovších
+    _fast["last"] = time.time()          # veľké kolo začína RSS (najnovšie inzeráty)
+    try:
+        alerts += process_rss(state, first_run)
+    except Exception as e:
+        print(f"[!] RSS: {e}", file=sys.stderr)
     for sec, query, off, depth in pages:
         if off and query.startswith("?hledat=&") and sec in done_secs:
             continue                      # hlbšie strany netreba – nové sú len na začiatku
@@ -1772,6 +1806,86 @@ def main():
 FAST_SEC = int(os.getenv("FAST_SEC", "20"))     # rýchla kontrola 1. strany najnovších (mobil + pc) každých X s; 0 = vypnuté
 
 
+# ---- RSS: najnovšie inzeráty bez topovaných (zoznam v sekcii má prvých ~10 strán topovaných)
+RSS_URLS = {"mobil": "https://www.bazos.sk/rss.php?rub=mo", "pc": "https://www.bazos.sk/rss.php?rub=pc"}
+_rss_found = set()
+
+
+def rss_url(sec):
+    """Adresa RSS sekcie – overí ju raz z odkazu „RSS“ na stránke sekcie."""
+    if sec not in _rss_found:
+        html = fetch(f"https://{sec}.bazos.sk/") or ""
+        m = re.search(r'href="([^"]*rss\.php[^"]*)"', html, re.I)
+        if m:
+            u = m.group(1)
+            RSS_URLS[sec] = u if u.startswith("http") else "https://www.bazos.sk/" + u.lstrip("/")
+        _rss_found.add(sec)
+    return RSS_URLS.get(sec)
+
+
+def parse_rss(xml):
+    from email.utils import parsedate_to_datetime
+    out = []
+    for item in re.findall(r"<item>(.*?)</item>", xml or "", re.S):
+        link = re.search(r"<link>\s*(.*?)\s*</link>", item, re.S)
+        m = re.search(r"/inzerat/(\d+)/", link.group(1) if link else "")
+        if not m:
+            continue
+        t = re.search(r"<title>(.*?)</title>", item, re.S)
+        title = _html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", t.group(1) if t else "")).strip()
+        price = 0
+        pm = re.search(r":\s*([\d\s]+)\s*(€|eur)?\s*$", title, re.I)
+        if pm and pm.group(1).strip():
+            price = int(re.sub(r"\D", "", pm.group(1)) or 0)
+            title = title[:pm.start()].strip()
+        d = re.search(r"<description>(.*?)</description>", item, re.S)
+        desc = re.sub(r"<!\[CDATA\[|\]\]>", "", d.group(1) if d else "")
+        desc = re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", desc))).strip()
+        pub = None
+        pd = re.search(r"<pubDate>(.*?)</pubDate>", item, re.S)
+        try:
+            pub = parsedate_to_datetime(pd.group(1).strip()).timestamp() if pd else None
+        except Exception:
+            pub = None
+        out.append({"id": m.group(1), "url": link.group(1).strip(), "title": title, "price": price,
+                    "loc": "", "snippet": desc, "pub": pub})
+    return out
+
+
+def process_rss(state, first_run=False):
+    """Nové inzeráty z RSS: predvýber podľa nadpisu a ceny, lokalitu doplní z detailu, potom bežné vyhodnotenie."""
+    nums = [int(k) for k in state if k.isdigit()]
+    max_id = max(nums) if nums else 0
+    alerts = 0
+    for sec in SECTIONS:
+        u = rss_url(sec)
+        xml = fetch(u) if u else None
+        if not xml:
+            continue
+        items = parse_rss(xml)
+        note_ids(items)
+        for it in items:
+            if it["id"] in state or it["price"] <= 0:
+                continue
+            quick = estimate(it["title"], it["snippet"])
+            t0 = f"{it['title']} {it['snippet']}"
+            if quick:
+                headroom = 0 if mem_known(quick[0], t0) else (120 if quick[0].startswith("MacBook") else 40)
+                qv = quick[1] + mem_adjust(quick[0], t0)[0] + headroom
+            if first_run or not quick or qv * SELL_FACTOR - it["price"] < required_profit(qv, quick[0]):
+                state[it["id"]] = it["price"]          # nezaujímavé – len zapamätaj
+                continue
+            text, loc = detail_page(it["url"])
+            if not text and interrupted():
+                break
+            it["loc"] = loc
+            a, stop = handle_items([it], state, 0, max_id, first_run)
+            alerts += a
+            if stop:
+                break
+    return alerts
+
+
 def fast_check():
     """Medzi veľkými kolami: len prvá strana najnovších inzerátov v sekciách – nové kúsky pošle do ~20 s."""
     if time.time() < _blocked_until or _offline[0] or _catchup[0]:
@@ -1781,18 +1895,7 @@ def fast_check():
         return
     nums = [int(k) for k in state if k.isdigit()]
     max_id = max(nums) if nums else 0
-    alerts = 0
-    for sec in SECTIONS:
-        base = f"https://{sec}.bazos.sk"
-        html = fetch(f"{base}/?hledat=&{LOC}cenaod=50&cenado=")
-        if not html:
-            break
-        items = parse_list(html, base)
-        note_ids(items)
-        a, stop = handle_items(items, state, 0, max_id, False)
-        alerts += a
-        if stop:
-            break
+    alerts = process_rss(state)
     save_state(state)
     if alerts:
         _day["alerts"] += alerts
