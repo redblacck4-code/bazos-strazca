@@ -206,12 +206,12 @@ OTHER = [
 # Kúsky, ktoré vôbec neposielať
 HARD_EXCLUDE = re.compile(
     r"(všetko|vsetko|vsetky|všetky)\s+(funguje\s+|funkčné\s+|ide\s+)?okrem|funguje\s+(všetko|vsetko)\s+okrem|"
-    r"kúpim|kupim|vykúpim|výkup|icloud\s*(lock|zamk|blok)|zablokovan|na\s*diely|na\s*náhradné|"
+    r"kúpim|kupim|vykúpim|výkup|icloud\s*(lock|zamk|blok)|zablokovan|na\s*diely|na\s*náhradné|na\s*s[uú][cč]iastk|"
     r"face\s*id\s*(nefung|nejde|nefunk)|nefunguje\s*face|nezapne|nezapína|(základn\w*\s*)?dosk\w*\s*(nefunk|odišl|zl[aá]|vadn|chyb)|"
     r"pod\s*vodou|vo\s*vode|vytopen|navlhn|ohnut|zabanovan|\bban\b|prevodom\s*vopred|krabica\s*od|iba\s*krabic", re.I)
 # Pre kanál na opravy: vady, ktoré sa dajú opraviť (inak sa takýto inzerát zahodí cez HARD_EXCLUDE)
 ALWAYS_EXCLUDE = re.compile(
-    r"kúpim|kupim|vykúpim|výkup|icloud\s*(lock|zamk|blok)|zablokovan|na\s*diely|na\s*náhradné|"
+    r"kúpim|kupim|vykúpim|výkup|icloud\s*(lock|zamk|blok)|zablokovan|na\s*diely|na\s*náhradné|na\s*s[uú][cč]iastk|"
     r"nezapne|nezapína|(základn\w*\s*)?dosk\w*\s*(nefunk|odišl|zl[aá]|vadn|chyb)|"
     r"pod\s*vodou|vo\s*vode|vytopen|navlhn|ohnut|zabanovan|\bban\b|prevodom\s*vopred|krabica\s*od|iba\s*krabic", re.I)
 FAULT_RX = re.compile(
@@ -977,9 +977,40 @@ def short_loc(loc):
     return re.sub(r"\s*\d{3}\s?\d{2}\s*$", "", loc or "").strip() or loc
 
 
+_ids = []          # (čas, najvyššie ID na 1. strane) – z toho rýchlosť pribúdania inzerátov na Bazoši
+
+
+def note_ids(items):
+    """Zapamätá si najnovšie ID z 1. strany (ID na Bazoši rastú pre celý web rovnomerne)."""
+    nums = [int(i["id"]) for i in items if str(i.get("id", "")).isdigit()]
+    if nums:
+        now = time.time()
+        _ids.append((now, max(nums)))
+        while _ids and now - _ids[0][0] > 1800:
+            _ids.pop(0)
+
+
+def listing_age(item_id):
+    """Odhad, pred koľkými sekundami bol inzerát pridaný (podľa ID a rýchlosti pribúdania). None = nevieme."""
+    if not str(item_id).isdigit() or len(_ids) < 2:
+        return None
+    (t0, i0), (t1, i1) = min(_ids), max(_ids, key=lambda x: x[1])
+    if t1 - t0 < 120 or i1 <= i0:
+        return None
+    rate = (i1 - i0) / (t1 - t0)                       # inzerátov za sekundu na celom Bazoši
+    return max(0, round((i1 - int(item_id)) / rate + (time.time() - t1)))
+
+
+def age_note(item_id):
+    a = listing_age(item_id)
+    if a is None or a > 6 * 3600:
+        return None
+    return f"⏱ pridané asi pred {a} s" if a < 120 else f"⏱ pridané asi pred {round(a / 60)} min"
+
+
 def short_notes(notes):
     """Len to, čo mení rozhodnutie: varovania, opravy, batéria, neuvedené GB."""
-    keep = [n for n in notes if "⚠️" in n or "(−" in n or "(+" in n or "(-" in n or n.startswith("batéria")
+    keep = [n for n in notes if "⚠️" in n or "⏱" in n or "(−" in n or "(+" in n or "(-" in n or n.startswith("batéria")
             or "GB neuvedené" in n or "neuvedené" in n]
     return "; ".join(keep)
 
@@ -1632,6 +1663,9 @@ def handle_items(items, state, depth, max_id, first_run):
         if not ev:
             continue
         tag = {"posta": " 📦", "znami": " 🤝BA", "kosice": " 🤝KE"}.get(mode, "")
+        an = age_note(it["id"]) if prev is None else None
+        if an:
+            ev["notes"].append(an)
         if send_telegram(compact_alert(icon, ev["name"], it["price"], ev["profit"], ev["value"],
                                        it["url"], short_loc(it["loc"]) + tag, short_notes(ev["notes"]), prev, it["id"]),
                          preview=it["url"], opravy=to_repair):
@@ -1698,6 +1732,7 @@ def main():
             continue
         items = parse_list(html, base)
         if query.startswith("?hledat=&") and not off:
+            note_ids(items)
             _empty[0] = 0 if items else _empty[0] + 1
             if _empty[0] == 10:                       # stránka sa načíta, ale bez inzerátov = Bazoš zmenil web
                 send_telegram("⚠️ Bazoš sa načítava, ale bot v ňom nenachádza inzeráty (asi zmena stránky). "
@@ -1753,6 +1788,7 @@ def fast_check():
         if not html:
             break
         items = parse_list(html, base)
+        note_ids(items)
         a, stop = handle_items(items, state, 0, max_id, False)
         alerts += a
         if stop:
