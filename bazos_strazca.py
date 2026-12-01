@@ -569,6 +569,37 @@ def region(loc):
     return None                                                      # východ (04x–09x)
 
 
+# ---- reálne predajné ceny zo štatistického bota (GitHub) – „istá“ cena, za ktorú sa model naozaj predáva
+SOLD_URL = os.getenv("SOLD_URL", "https://raw.githubusercontent.com/redblacck4-code/bazos-statistiky/main/data/predajne_ceny.json")
+SOLD_CACHE = Path(__file__).with_name("predajne_ceny.json")
+SOLD_MIN_N = int(os.getenv("SOLD_MIN_N", "5"))      # aspoň toľko predajov, aby sme cene verili
+_sold = {"t": 0.0, "ceny": {}}
+
+
+def sold_price(name):
+    """(cena, počet) – medián reálnych predajov za 45 dní, alebo None. Obnovuje sa každých 6 h."""
+    if time.time() - _sold["t"] > 6 * 3600:
+        _sold["t"] = time.time()
+        data = None
+        try:
+            r = requests.get(SOLD_URL, timeout=15)
+            if r.status_code == 200:
+                data = r.json()
+                SOLD_CACHE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+        if data is None:
+            try:
+                data = json.loads(SOLD_CACHE.read_text(encoding="utf-8"))
+            except Exception:
+                data = {}
+        _sold["ceny"] = data.get("ceny") or {}
+    e = _sold["ceny"].get(name)
+    if not e or not e.get("cena") or (e.get("n") or 0) < SOLD_MIN_N:
+        return None
+    return int(e["cena"]), int(e["n"])
+
+
 PRICES_FILE = Path(__file__).with_name("ceny.json")   # automaticky prepočítané ceny (python ceny.py)
 _prices = {"mtime": None, "data": {}}
 
@@ -743,6 +774,10 @@ def evaluate(item, text, repair_ok=None):
     if not est:
         return None
     name, value, notes = est
+    sp = sold_price(name)
+    if sp and sp[0] < value * SELL_FACTOR:          # reálne sa predáva lacnejšie, než by sme odhadli
+        value = round(sp[0] / SELL_FACTOR)
+        notes.append(f"podľa {sp[1]} reálnych predajov ~{sp[0]} €")
     madj, mnote = mem_adjust(name, full)
     value += madj
     notes += mnote
@@ -1608,6 +1643,7 @@ def handle_items(items, state, depth, max_id, first_run):
 
 # --------------------------------------------------------------------- main
 _cycle = 0
+_fast = {"last": 0.0, "n": 0}     # kedy naposledy bola prečítaná 1. strana najnovších + počet rýchlych kontrol
 _last_targeted = 0.0
 _last_vinted = 0.0
 TARGETED_MIN = int(os.getenv("TARGETED_MIN", "10"))                       # cielené hľadania každých X min
@@ -1649,6 +1685,7 @@ def main():
     max_id = max(nums) if nums else 0
 
     done_secs = set()                 # sekcie, kde sme už narazili na videné inzeráty
+    _fast["last"] = time.time()          # veľké kolo začína 1. stranou najnovších
     for sec, query, off, depth in pages:
         if off and query.startswith("?hledat=&") and sec in done_secs:
             continue                      # hlbšie strany netreba – nové sú len na začiatku
@@ -1692,7 +1729,9 @@ def main():
     save_state(state)
     _day["alerts"] += alerts
     blocked = " · Bazoš brzdí, pauza" if time.time() < _blocked_until else ""
-    print(f"{time.strftime('%d.%m. %H:%M')} Hotovo. Upozornení: {alerts}{' (prvý beh)' if first_run else ''}{blocked}")
+    fastn = f" · rýchle kontroly: {_fast['n']}" if FAST_SEC else ""
+    _fast["n"] = 0
+    print(f"{time.strftime('%d.%m. %H:%M')} Hotovo. Upozornení: {alerts}{' (prvý beh)' if first_run else ''}{fastn}{blocked}")
 
 
 FAST_SEC = int(os.getenv("FAST_SEC", "20"))     # rýchla kontrola 1. strany najnovších (mobil + pc) každých X s; 0 = vypnuté
@@ -1803,12 +1842,12 @@ def loop(interval):
                 wait = random.uniform(2, 4) * 60                                 # občasná dlhšia prestávka
                 print(f"{time.strftime('%d.%m. %H:%M')} Prestávka {wait // 60:.0f} min")
             end = time.time() + max(10, wait)
-            last_fast = time.time()
             while time.time() < end:                    # medzi behmi Bazoša kontroluj Vinted častejšie
                 heartbeat()
                 vinted_tick()
-                if FAST_SEC and time.time() - last_fast >= FAST_SEC * random.uniform(0.85, 1.15) and end - time.time() > 8:
-                    last_fast = time.time()
+                if FAST_SEC and time.time() - _fast["last"] >= FAST_SEC * random.uniform(0.85, 1.15) and end - time.time() > 4:
+                    _fast["last"] = time.time()
+                    _fast["n"] += 1
                     try:
                         fast_check()                    # najnovšie inzeráty – rýchla cesta
                     except Exception as e:
