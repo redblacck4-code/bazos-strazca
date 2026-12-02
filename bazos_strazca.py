@@ -206,6 +206,7 @@ OTHER = [
 # Kúsky, ktoré vôbec neposielať
 HARD_EXCLUDE = re.compile(
     r"(všetko|vsetko|vsetky|všetky)\s+(funguje\s+|funkčné\s+|ide\s+)?okrem|funguje\s+(všetko|vsetko)\s+okrem|"
+    r"na\s*opravu|nefunk[čc]n[ýy]\s+(telef|mobil|kus)|"
     r"kúpim|kupim|vykúpim|výkup|icloud\s*(lock|zamk|blok)|zablokovan|na\s*diely|na\s*náhradné|na\s*s[uú][cč]iastk|"
     r"face\s*id\s*(nefung|nejde|nefunk)|nefunguje\s*face|nezapne|nezapína|(základn\w*\s*)?dosk\w*\s*(nefunk|odišl|zl[aá]|vadn|chyb)|"
     r"pod\s*vodou|vo\s*vode|vytopen|navlhn|ohnut|zabanovan|\bban\b|prevodom\s*vopred|krabica\s*od|iba\s*krabic", re.I)
@@ -215,7 +216,7 @@ ALWAYS_EXCLUDE = re.compile(
     r"nezapne|nezapína|(základn\w*\s*)?dosk\w*\s*(nefunk|odišl|zl[aá]|vadn|chyb)|"
     r"pod\s*vodou|vo\s*vode|vytopen|navlhn|ohnut|zabanovan|\bban\b|prevodom\s*vopred|krabica\s*od|iba\s*krabic", re.I)
 FAULT_RX = re.compile(
-    r"(všetko|vsetko|vsetky|všetky)\s+(funguje\s+|funkčné\s+|ide\s+)?okrem|funguje\s+(všetko|vsetko)\s+okrem|"
+    r"na\s*opravu|nefunk[čc]n[ýy]\s+(telef|mobil|kus)|(všetko|vsetko|vsetky|všetky)\s+(funguje\s+|funkčné\s+|ide\s+)?okrem|funguje\s+(všetko|vsetko)\s+okrem|"
     r"face\s*id\s*(nefung|nejde|nefunk)|nefunguje\s*face|"
     r"nefunguje\s*(kamer|fotoapar|nabíjan|nabijan|reproduk|mikrof|wi-?fi|bluetooth|sign[aá]l|vibr|tlačidl|true\s*tone)|"
     r"(kamer|nabíjan|nabijan|reproduk|mikrof|tlačidl)\w*\s*(nefung|nejde|nefunk)", re.I)
@@ -279,7 +280,8 @@ DAMAGE = [
     (re.compile(r"(displej|obrazovk|lcd)[^.]{0,40}(?<!ne)(rozbit|prask|pukn|poškod|čiar|nefunk)|"
                 r"(?<!ne)(rozbit|prask|pukn)\w*[^.]{0,25}(displej|obrazovk)", re.I), 110, "displej"),
     (re.compile(r"(zadn\w* skl|chrbt)[^.]{0,30}(?<!ne)(rozbit|prask|pukn)|(?<!ne)(rozbit|prask|pukn)\w*[^.]{0,25}zadn", re.I), 50, "zadné sklo"),
-    (re.compile(r"neorigin|menen\w* displej|vymenen\w* displej|neznám\w* diel", re.I), 40, "neoriginálny diel"),
+    (re.compile(r"neorigin\w*\s+displej|menen\w* displej|vymenen\w* displej|neznám\w* diel", re.I), 40, "neoriginálny diel"),
+    (re.compile(r"neorigin\w*\s+bat|menen\w*\s+bat|vymenen\w*\s+bat|nová\s+batéria\s+(nie\s+)?origin|dôležitá\s+správa|neoveren\w*\s+bat", re.I), 20, "neoriginálna batéria"),
 ]
 # ------------------------------------------------ konzoly a ovládače (€)
 # Rozpoznávajú sa iba podľa NADPISU (v popise býva "+ 2 ovládače", "+ hry" a pod.)
