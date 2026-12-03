@@ -246,7 +246,9 @@ REPAIR_MIN_PROFIT = int(os.getenv("REPAIR_MIN_PROFIT", "150"))
 REPAIR_ON = bool(os.getenv("TELEGRAM_TOKEN_OPRAVY") and os.getenv("TELEGRAM_CHAT_ID_OPRAVY"))
 # Príslušenstvo v NADPISE ("Kryt na iPhone 15", "Obal pre…") – v popise ("dám aj puzdro") nevadí
 TITLE_ACCESSORY = re.compile(r"^\W*(nov[ýéá]\s+|originál\w*\s+)?(obal|kryt|puzdr|púzdr|sklo|fólia|folia|nabíjač|nabijac|kábel|kabel|držiak|remienok)|"
-                             r"\b(obal|kryt|puzdro|púzdro|sklo|fólia)\s+(na|pre|for)\b", re.I)
+                             r"\b(obal|kryt|puzdro|púzdro|sklo|fólia)\s+(na|pre|for)\b|"
+                             r"\b(obal\w*|kryt\w*|puzdr\w*|púzdr\w*|ochrann\w*\s+skl\w*|tvrden\w*\s+skl\w*|fóli\w*|foli\w*|case|cover|"
+                             r"nabíjač\w*|nabijac\w*|adaptér\w*|kábel|kabel|držiak\w*|remien\w*|náramok|naramok|magsafe\s+(peňaženk|penazenk|nabíj))\b[^|]{0,40}\b(na|pre|for|k)\s+(iphone|apple|samsung|galaxy|macbook|ipad|watch|garmin|ps5)", re.I)
 _NEG = re.compile(r"(\bnie\b|\bnikdy\b|\bnebol\w*|\bnebola\b|\bnebolo\b|\bbez\b|\bani\b|\bnemá\b|\bnemal\w*|\bžiadn\w*|\bziadn\w*|"
                   r"\bneboli\b|\bnik\w*|\bnehrozí\b|\bno\b)[^.,;!?]{0,25}$", re.I)
 
@@ -840,6 +842,8 @@ def evaluate(item, text, repair_ok=None):
         notes.append(f"batéria {bats[0]} % (−30 €)")
     elif bats:
         notes.append(f"batéria {bats[0]} %")
+    if item["price"] < 0.12 * value:
+        return None                          # 7 € za „iPhone“ = puzdro, sklo, krabica…
     if item["price"] < 0.35 * value:
         notes.append("⚠️ podozrivo lacné – over si to")
     bonus, btxt = console_extras(name, full)
@@ -1867,7 +1871,8 @@ def process_rss(state, first_run=False):
         items = parse_rss(xml)
         note_ids(items)
         for it in items:
-            if it["id"] in state or it["price"] <= 0:
+            if it["id"] in state or it["price"] < 50 or TITLE_ACCESSORY.search(it["title"]):
+                state.setdefault(it["id"], it["price"])     # bez ceny / príslušenstvo – len zapamätaj
                 continue
             quick = estimate(it["title"], it["snippet"])
             t0 = f"{it['title']} {it['snippet']}"
