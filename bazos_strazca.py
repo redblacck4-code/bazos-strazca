@@ -573,6 +573,7 @@ EXCLUDE_PSC = {
     "979", "980",                 # Rimavská Sobota, Hnúšťa, Tisovec
     "984", "985", "986",          # Lučenec, Fiľakovo
     "048", "049",                 # Rožňava, Dobšiná
+    "905",                        # Senica
 }
 
 
@@ -1538,8 +1539,12 @@ def vinted_lang(t):
     return best if sc[best] >= 2 and sc[best] > sorted(sc.values())[-2] else None
 
 
+_vstat = {"t": time.time(), "passes": 0, "items": 0, "new": 0, "fail": 0}
+
+
 def process_vinted(state):
     global _vinted_pos
+    _vstat["passes"] += 1
     if not VINTED_ON:
         return 0
     cands = []
@@ -1551,11 +1556,15 @@ def process_vinted(state):
     for q, max_price, *mn in batch:
         data = _vinted_search_html(q, max_price, mn[0] if mn else 0)
         if data is None:
+            _vstat["fail"] += 1
             if time.time() < _vinted_blocked_until:
                 break
             continue
         for x in data.get("items", []):
             key = f"v{x.get('id')}"
+            _vstat["items"] += 1
+            if key not in state:
+                _vstat["new"] += 1
             price = _money(x.get("total_item_price") or x.get("price"))
             prev = state.get(key)
             if not price or (prev is not None and price >= prev):
@@ -2059,6 +2068,10 @@ def vinted_loop():
             if n:
                 _day["alerts"] += n
                 print(f"{time.strftime('%d.%m. %H:%M')} Vinted: upozornení {n}")
+            if time.time() - _vstat["t"] >= 3600:            # raz za hodinu: dôkaz, že Vinted beží
+                print(f"{time.strftime('%d.%m. %H:%M')} Vinted za hodinu: {_vstat['passes']} prechodov, "
+                      f"{_vstat['items']} inzerátov ({_vstat['new']} nových), chýb {_vstat['fail']}")
+                _vstat.update(t=time.time(), passes=0, items=0, new=0, fail=0)
             time.sleep(max(2, VINTED_SEC - (time.time() - start)))
         except Exception as e:
             print(f"{time.strftime('%d.%m. %H:%M')} [!] Vinted chyba: {e}", file=sys.stderr)
