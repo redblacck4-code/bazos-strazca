@@ -151,7 +151,9 @@ OTHER = [
     (r"macbook\s*pro.*\bm5\s*(pro|max)\b", "MacBook Pro M5 Pro/Max", 1900),
     (r"macbook\s*pro.*\bm5\b(?!\s*(pro|max))", "MacBook Pro 14 M5", 1700),
     (r"macbook\s*pro.*\bm1\s*(pro|max)\b", "MacBook Pro M1 Pro/Max", 950),
-    (r"macbook\s*pro.*\bm[234]\s*(pro|max)\b", "MacBook Pro M2–M4 Pro/Max", 1375),
+    (r"macbook\s*pro.*\bm4\s*(pro|max)\b", "MacBook Pro M4 Pro/Max", 1700),
+    (r"macbook\s*pro.*\bm3\s*(pro|max)\b", "MacBook Pro M3 Pro/Max", 1250),
+    (r"macbook\s*pro.*\bm2\s*(pro|max)\b", "MacBook Pro M2 Pro/Max", 1050),
     (r"macbook\s*pro.*\bm4\b(?!\s*(pro|max))", "MacBook Pro 14 M4", 1100),
     (r"macbook\s*pro.*\bm3\b(?!\s*(pro|max))", "MacBook Pro 14 M3", 900),
     (r"macbook\s*pro.*\bm2\b", "MacBook Pro 13 M2", 700),
@@ -768,6 +770,10 @@ def mem_adjust(name, t):
     if name.startswith("MacBook"):
         pro = re.search(r"Pro/Max|M[1-5] Pro", name)
         base_ram = 16 if (pro or re.search(r"M[45]", name)) else 8
+        if re.search(r"M[45] Pro/Max", name):
+            base_ram = 24          # M4/M5 Pro má základ 24 GB
+        elif "M3 Pro/Max" in name:
+            base_ram = 18          # M3 Pro má základ 18 GB
         base_ssd = 512 if (pro or name.startswith("MacBook Pro 14")) else 256
         if ram and ram > base_ram:
             adj += {16: 60, 18: 60, 24: 90, 32: 120, 36: 120}.get(ram, 150) if base_ram == 8 else \
