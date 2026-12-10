@@ -41,18 +41,18 @@ MODELS = [
     _iph("16", 128, r"iphone\s*16(?!\s*(pro|plus|e))"), _iph("16e", 128, r"iphone\s*16\s*e\b"),
     _iph("15 Pro", 128, r"iphone\s*15\s*pro(?!\s*max)"), _iph("15", 128, r"iphone\s*15(?!\s*(pro|plus))"),
     _iph("14", 128, r"iphone\s*14(?!\s*(pro|plus))"), _iph("13", 128, r"iphone\s*13(?!\s*(pro|mini))"),
-    ("Galaxy S26 Ultra", "samsung galaxy s26 ultra", r"s26\s*ultra"),
+    ("Galaxy S26 Ultra", "samsung galaxy s26 ultra 256gb", r"s26\s*ultra.*256\s?gb"),
     ("Galaxy S26", "samsung galaxy s26", r"s26(?!\s*(ultra|\+|plus|fe|edge))"),
     ("Galaxy S26 FE", "samsung galaxy s26 fe", r"s26\s*fe"),
-    ("Galaxy S25 Ultra", "samsung galaxy s25 ultra", r"s25\s*ultra"),
+    ("Galaxy S25 Ultra", "samsung galaxy s25 ultra 256gb", r"s25\s*ultra.*256\s?gb"),
     ("Galaxy S25", "samsung galaxy s25", r"s25(?!\s*(ultra|\+|plus|fe|edge))"),
     ("Galaxy S25 FE", "samsung galaxy s25 fe", r"s25\s*fe"),
-    ("Galaxy S24 Ultra", "samsung galaxy s24 ultra", r"s24\s*ultra"),
+    ("Galaxy S24 Ultra", "samsung galaxy s24 ultra 256gb", r"s24\s*ultra.*256\s?gb"),
     ("Galaxy Z Fold 7", "samsung galaxy z fold7", r"fold\s*7"),
     ("Galaxy Z Flip 7", "samsung galaxy z flip7", r"flip\s*7(?!\s*fe)"),
-    ("PS5 Slim s mechanikou", "playstation 5 slim", r"playstation\s*5|ps5"),
+    ("PS5 Slim s mechanikou", "playstation 5 slim", r"^(?!.*digital)(?=.*slim).*(playstation\s*5|ps5)"),
     ("PS5 Slim Digital", "playstation 5 slim digital", r"(playstation\s*5|ps5).*digital"),
-    ("PS5 Pro", "playstation 5 pro", r"(playstation\s*5|ps5)\s*pro"),
+    ("PS5 Pro", "playstation 5 pro", r"^(?!.*portal)(playstation\s*5|ps5)\s*pro"),
     ("Xbox Series X", "xbox series x", r"series\s*x"),
     ("Nintendo Switch 2", "nintendo switch 2", r"switch\s*2"),
     ("MacBook Air M4", "macbook air m4", r"air.*\bm4\b"), ("MacBook Air M5", "macbook air m5", r"air.*\bm5\b"),
@@ -63,8 +63,8 @@ MODELS = [
     ("Garmin Fenix 8", "garmin fenix 8", r"fenix\s*8(?!\s*pro)"),
 ]
 # doplnky, repasy a použité kusy nechceme – zaujíma nás cena nového kusu
-BAD = re.compile(r"kryt|obal|puzdr|púzdr|sklo|fóli|foli|ochran|nabíj|nabij|kábel|kabel|držiak|remien|řemín|"
-                 r"strap|case|cover|adapt|stojan|repas|renew|refurb|použit|pouzit|rozbal|bazar|second|"
+BAD = re.compile(r"kryt|obal|puzdr|púzdr|sklo|fóli|foli|ochran|nabíj|nabij|kábel|kabel|držiak|"
+                 r"joy-?con|portal|case|cover|adapt|stojan|repas|renew|refurb|použit|pouzit|rozbal|bazar|second|"
                  r"ovládač|ovladac|controller|dualsense|hra |game|náhrad|nahrad|display|displej|batéri|bateri", re.I)
 PRICE = re.compile(r"(?:od\s*)?(\d{1,3}(?:[   .]\d{3})*|\d+)(?:,(\d{2}))?\s*(?:€|eur)", re.I)
 
@@ -76,11 +76,33 @@ def _price(txt):
     return float(re.sub(r"[   .]", "", m.group(1)) + (("." + m.group(2)) if m.group(2) else ""))
 
 
+BAD_CAT = re.compile(r"hry|príslušen|prislusen|obal|kryt|gamepad|dokovac|remien|náhradn|nahradn|nabíja|nabija|"
+                     r"fóli|foli|sklá|skla|kábl|kabl|držiak|drziak|stojan", re.I)
+ECOM = re.compile(r'name="gtm_additional_data:ecommerce"[^>]*content="([^"]*)"')
+
+
 def parse(html, rx):
-    """Najnižšia cena produktu, ktorého názov sedí s rx. Skúša JSON-LD aj karty produktov."""
-    soup = BeautifulSoup(html, "html.parser")
+    """Najnižšia cena produktu, ktorého názov sedí s rx.
+    1) dáta, ktoré Heureka dáva do stránky (gtm ecommerce: názov, kategória, cena od–do),
+    2) záloha: JSON-LD a karty produktov."""
     title_rx = re.compile(rx, re.I)
     found = []
+    m = ECOM.search(html)
+    if m:
+        import html as _h
+        try:
+            items = json.loads(_h.unescape(m.group(1))).get("items", [])
+        except Exception:
+            items = []
+        for it in items:
+            name, p = it.get("item_name") or "", it.get("item_price_min")
+            if it.get("item_class") != "product" or not p or not title_rx.search(name) or BAD.search(name) \
+                    or BAD_CAT.search(it.get("item_category") or ""):
+                continue
+            found.append((float(p), name))
+        if items:
+            return found
+    soup = BeautifulSoup(html, "html.parser")
     # 1) štruktúrované dáta (ak ich stránka má)
     for s in soup.find_all("script", type="application/ld+json"):
         try:
@@ -136,7 +158,9 @@ def survey(sold_prices=None, telegram=None, esc=lambda s: s):
         print("Heureka blokuje servery GitHubu – prieskum robí telefón (python heureka.py).")
         return []
     sold_prices = sold_prices or {}
-    db = json.loads(FILE.read_text(encoding="utf-8")) if FILE.exists() else {"dni": {}, "alert": {}}
+    db = json.loads(FILE.read_text(encoding="utf-8")) if FILE.exists() else {}
+    if db.get("v") != 2:                              # staré dáta zo zlého parsera zahodiť
+        db = {"v": 2, "dni": {}, "alert": {}}
     today = time.strftime("%Y-%m-%d")
     res, log, s = {}, [], requests.Session()
     for key, q, rx in MODELS:
