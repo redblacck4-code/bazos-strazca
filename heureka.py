@@ -81,6 +81,7 @@ def storage(name):
 BAD = re.compile(r"kryt|obal|puzdr|púzdr|sklo|fóli|foli|ochran|nabíj|nabij|kábel|kabel|držiak|"
                  r"joy-?con|portal|case|cover|adapt|stojan|repas|renew|refurb|použit|pouzit|rozbal|bazar|second|"
                  r"ovládač|ovladac|controller|dualsense|hra |game|náhrad|nahrad|display|displej|batéri|bateri", re.I)
+BRAND = re.compile(r"\b(apple|samsung|sony|playstation|nintendo|microsoft|xbox|garmin)\b", re.I)
 PRICE = re.compile(r"(?:od\s*)?(\d{1,3}(?:[   .]\d{3})*|\d+)(?:,(\d{2}))?\s*(?:€|eur)", re.I)
 
 
@@ -136,7 +137,8 @@ def parse(html, rx):
     if not found:
         for a in soup.find_all("a"):
             name = " ".join(a.get_text(" ").split())
-            if len(name) < 8 or len(name) > 160 or not title_rx.search(name) or BAD.search(name):
+            if len(name) < 8 or len(name) > 160 or not title_rx.search(name) or BAD.search(name) \
+                    or not BRAND.search(name):                # „macbook air m4“ = odkaz na hľadanie, nie produkt
                 continue
             box = a
             for _ in range(6):                       # stúpaj vyššie, kým blok neobsahuje cenu
@@ -195,8 +197,14 @@ def survey(sold_prices=None, telegram=None, esc=lambda s: s):
             if code in (403, 429):
                 break                                 # Heureka nás blokuje – skúsime zajtra
             continue
+        found = parse(html, rx)
+        if not found and bycap:                       # niektoré modely Heureka nájde len s kapacitou v hľadaní
+            time.sleep(3)
+            code2, html2, _ = fetch(s, q + " 256gb")
+            if code2 == 200:
+                found = parse(html2, rx)
         groups = {}
-        for p, n in parse(html, rx):
+        for p, n in found:
             k = f"{base} {storage(n)}" if bycap and storage(n) else (None if bycap else base)
             if k and p >= max(50, 0.5 * sold_prices.get(k, 0)):   # nový nebýva lacnejší ako pol bazárovej ceny
                 groups.setdefault(k, []).append((p, n))
