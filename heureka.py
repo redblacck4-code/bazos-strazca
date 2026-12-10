@@ -259,8 +259,30 @@ def _push():
         return f"GitHub chyba: {e.__class__.__name__}"
 
 
+def _dump():
+    """Na opravu parsera: stiahne pár stránok Heureky a nahrá ich na GitHub do debug/."""
+    import base64
+    token = (os.getenv("GH_TOKEN") or "").strip("'\" ")
+    h = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+    s = requests.Session()
+    for q in ("apple iphone 15 pro 128gb", "playstation 5 pro", "apple watch series 11", "samsung galaxy s26 ultra"):
+        code, html, final = fetch(s, q)
+        name = re.sub(r"\W+", "_", q) + ".html"
+        url = f"https://api.github.com/repos/redblacck4-code/bazos-strazca/contents/debug/{name}"
+        r = requests.get(url, headers=h, timeout=20)
+        body = {"message": "heureka debug", "content": base64.b64encode(html.encode()[:900000]).decode()}
+        if r.status_code == 200:
+            body["sha"] = r.json().get("sha")
+        r = requests.put(url, headers=h, json=body, timeout=60)
+        print(q, code, len(html), "→ GitHub", r.status_code)
+        time.sleep(4)
+
+
 if __name__ == "__main__":
     _load_env()
+    if "--dump" in sys.argv:
+        _dump()
+        sys.exit()
     try:
         sold = {k: x["cena"] for k, x in requests.get(SOLD_URL, timeout=20).json().get("ceny", {}).items() if "cena" in x}
     except Exception:
