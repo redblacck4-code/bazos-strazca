@@ -632,6 +632,23 @@ def sold_price(name):
     return int(e["cena"]), int(e["n"])
 
 
+HEU_FILE = Path(__file__).with_name("heureka_data.json")   # ceny NOVÝCH kusov (heureka.py, každú noc)
+HEU_CAP = float(os.getenv("HEUREKA_CAP", "0.85"))           # bazár nepredáš drahšie ako 85 % novej ceny
+_heu_cache = {"mtime": None, "ceny": {}}
+
+
+def heureka_new(name):
+    """Najnižšia cena nového kusu na Heureke (posledný deň), alebo None."""
+    try:
+        mt = HEU_FILE.stat().st_mtime
+        if mt != _heu_cache["mtime"]:
+            dni = json.loads(HEU_FILE.read_text(encoding="utf-8")).get("dni", {})
+            _heu_cache.update(mtime=mt, ceny=dni[max(dni)] if dni else {})
+    except Exception:
+        return None
+    return _heu_cache["ceny"].get(name)
+
+
 PRICES_FILE = Path(__file__).with_name("ceny.json")   # automaticky prepočítané ceny (python ceny.py)
 _prices = {"mtime": None, "data": {}}
 
@@ -816,6 +833,10 @@ def evaluate(item, text, repair_ok=None):
     if sp and sp[0] < value * SELL_FACTOR:          # reálne sa predáva lacnejšie, než by sme odhadli
         value = round(sp[0] / SELL_FACTOR)
         notes.append(f"podľa {sp[1]} reálnych predajov ~{sp[0]} €")
+    hn = heureka_new(name)
+    if hn and value * SELL_FACTOR > HEU_CAP * hn:      # nový kus v obchode zlacnel – bazár pôjde za ním
+        value = round(HEU_CAP * hn / SELL_FACTOR)
+        notes.append(f"🛒 nový v obchode ~{hn} € (Heureka) – rátam predaj max ~{round(HEU_CAP * hn)} €")
     madj, mnote = mem_adjust(name, full)
     value += madj
     notes += mnote
