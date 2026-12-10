@@ -195,25 +195,35 @@ def survey(sold_prices=None, telegram=None, esc=lambda s: s):
         return log
     db["dni"][today] = res
     db["dni"] = dict(sorted(db["dni"].items())[-KEEP_DAYS:])
-    # upozornenie na pokles oproti priemeru posledných 7 dní (bez dneška)
-    past = [d for d in sorted(db["dni"]) if d < today][-7:]
+    FILE.write_text(json.dumps(db, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return log
+
+
+def check_alerts(telegram, state_path, sold_prices=None, esc=lambda s: s):
+    """Volá štatistický bot (GitHub) pri každom behu: ak telefón nahral nový deň a niektorý model
+    v obchodoch zlacnel o DROP_PCT % a viac oproti priemeru predošlých 7 dní, pošle správu (raz za deň)."""
+    db = _load()
+    days = sorted(db.get("dni", {}))
+    if len(days) < 3:
+        return
+    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    if state.get("day") == days[-1]:
+        return                                        # tento deň už skontrolovaný
+    today, past = db["dni"][days[-1]], days[-8:-1]
     alerts = []
-    for key, p in res.items():
+    for key, p in today.items():
         prev = [db["dni"][d][key] for d in past if key in db["dni"][d]]
         if len(prev) < 2:
             continue
         ref = statistics.mean(prev)
         ch = (p - ref) / ref * 100
-        last = db["alert"].get(key)
-        if ch <= -DROP_PCT and (not last or time.time() - last > 5 * 86400):
-            bz = f"\n   bazár teraz ~{sold_prices[key]} €" if key in sold_prices else ""
+        if ch <= -DROP_PCT:
+            bz = f" · bazár ~{sold_prices[key]} €" if sold_prices and key in sold_prices else ""
             alerts.append(f"• <b>{esc(key)}</b> nový: {round(ref)} → <b>{p} €</b> ({ch:+.0f} %){bz}")
-            db["alert"][key] = time.time()
-    FILE.write_text(json.dumps(db, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    if alerts and telegram:
+    if alerts:
         telegram("📉 <b>Heureka – zlacnenie v obchodoch</b>\n" + "\n".join(alerts)
                  + "\n<i>Bazárové ceny týchto modelov pravdepodobne pôjdu dole – pri nákupe rátaj s rezervou.</i>")
-    return log
+    state_path.write_text(json.dumps({"day": days[-1]}), encoding="utf-8")
 
 
 def weekly_lines(sold_prices=None, esc=lambda s: s):
@@ -315,7 +325,5 @@ if __name__ == "__main__":
         sold = {k: x["cena"] for k, x in requests.get(SOLD_URL, timeout=20).json().get("ceny", {}).items() if "cena" in x}
     except Exception:
         sold = {}
-    log = survey(sold, _telegram)
+    survey(sold)
     print("\n" + _push())
-    if "--test" in sys.argv:                       # pri ručnom teste pošli výsledok aj do Telegramu
-        _telegram("🛒 <b>Heureka test</b>\n" + "\n".join(log[:40]))
