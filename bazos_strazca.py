@@ -662,8 +662,8 @@ def estimate(title, text, raw=False):
         return None                                     # drony nesledujeme
     if r and r[0].startswith(SKIP_MODELS):
         return None                                     # Nintendo, Steam Deck – takmer sa nepredávajú
-    if r and not raw and r[0].startswith("Galaxy") and r[0].endswith(" FE"):
-        return None                                     # Samsung FE – predávajú sa zle, neposielať (prieskum cien ich ráta ďalej)
+    if r and not raw and (r[0].startswith("Galaxy S23") or r[0] == "Galaxy S24 FE"):
+        return None                                     # celá rada S23 a S24 FE – neposielať (prieskum cien ich ráta ďalej)
     if r and not raw:
         mp = market_prices().get(r[0])
         if mp:
