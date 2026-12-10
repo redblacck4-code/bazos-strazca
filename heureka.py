@@ -41,14 +41,14 @@ MODELS = [
     _iph("16", 128, r"iphone\s*16(?!\s*(pro|plus|e))"), _iph("16e", 128, r"iphone\s*16\s*e\b"),
     _iph("15 Pro", 128, r"iphone\s*15\s*pro(?!\s*max)"), _iph("15", 128, r"iphone\s*15(?!\s*(pro|plus))"),
     _iph("14", 128, r"iphone\s*14(?!\s*(pro|plus))"), _iph("13", 128, r"iphone\s*13(?!\s*(pro|mini))"),
-    ("Galaxy S26 Ultra", "samsung galaxy s26 ultra 256gb", r"s26\s*ultra.*256\s?gb"),
+    ("Galaxy S26 Ultra", "samsung galaxy s26 ultra", r"s26\s*ultra.*256\s?gb"),
     ("Galaxy S26", "samsung galaxy s26", r"s26(?!\s*(ultra|\+|plus|fe|edge))"),
-    ("Galaxy S26 FE", "samsung galaxy s26 fe", r"s26\s*fe"),
-    ("Galaxy S25 Ultra", "samsung galaxy s25 ultra 256gb", r"s25\s*ultra.*256\s?gb"),
+    ("Galaxy S26 FE", "samsung galaxy s26 fe", r"s26\s*fe.*128\s?gb"),
+    ("Galaxy S25 Ultra", "samsung galaxy s25 ultra", r"s25\s*ultra.*256\s?gb"),
     ("Galaxy S25", "samsung galaxy s25", r"s25(?!\s*(ultra|\+|plus|fe|edge))"),
-    ("Galaxy S25 FE", "samsung galaxy s25 fe", r"s25\s*fe"),
-    ("Galaxy S24 Ultra", "samsung galaxy s24 ultra 256gb", r"s24\s*ultra.*256\s?gb"),
-    ("Galaxy Z Fold 7", "samsung galaxy z fold7", r"fold\s*7"),
+    ("Galaxy S25 FE", "samsung galaxy s25 fe", r"s25\s*fe.*128\s?gb"),
+    ("Galaxy S24 Ultra", "samsung galaxy s24 ultra", r"s24\s*ultra.*256\s?gb"),
+    ("Galaxy Z Fold 7", "samsung galaxy z fold7", r"fold\s*7.*256\s?gb"),
     ("Galaxy Z Flip 7", "samsung galaxy z flip7", r"flip\s*7(?!\s*fe)"),
     ("PS5 Slim s mechanikou", "playstation 5 slim", r"^(?!.*digital)(?=.*slim).*(playstation\s*5|ps5)"),
     ("PS5 Slim Digital", "playstation 5 slim digital", r"(playstation\s*5|ps5).*digital"),
@@ -100,8 +100,8 @@ def parse(html, rx):
                     or BAD_CAT.search(it.get("item_category") or ""):
                 continue
             found.append((float(p), name))
-        if items:
-            return found
+        if found:
+            return found                              # inak skús zálohu (niektoré modely Heureka ukazuje len ako ponuky obchodov)
     soup = BeautifulSoup(html, "html.parser")
     # 1) štruktúrované dáta (ak ich stránka má)
     for s in soup.find_all("script", type="application/ld+json"):
@@ -137,7 +137,11 @@ def parse(html, rx):
 
 def fetch(session, q):
     url = f"https://www.heureka.sk/?h%5Bfraze%5D={quote_plus(q)}"
-    r = session.get(url, headers=UA, timeout=30, allow_redirects=True)
+    for attempt in range(3):
+        r = session.get(url, headers=UA, timeout=30, allow_redirects=True)
+        if r.status_code < 500:
+            break
+        time.sleep(10 * (attempt + 1))                # 5xx = chvíľková chyba Heureky, skús znova
     return r.status_code, r.text, r.url
 
 
