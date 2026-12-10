@@ -1734,6 +1734,7 @@ def loop(interval):
             if _day["date"] != today and not quiet_seconds():
                 _day.update(date=today, alerts=0, offline_min=0, sent=False)
             auto_survey()
+            auto_heureka()
             q = quiet_seconds()
             if q:
                 daily_summary()
@@ -1801,6 +1802,34 @@ def auto_survey():
         subprocess.run([sys.executable, str(script), "--auto"], cwd=str(script.parent), timeout=3 * 3600)
     except Exception as e:
         print(f"[!] prieskum cien: {e}", file=sys.stderr)
+
+
+_heu = {"day": None}
+
+
+def auto_heureka():
+    """Každú noc po polnoci (raz za deň) spusti heureka.py na pozadí – ceny nových kusov v obchodoch."""
+    if os.getenv("HEUREKA_ON", "1") != "1":
+        return
+    today = time.strftime("%Y-%m-%d")
+    if _heu["day"] == today or time.localtime().tm_hour >= 6:   # len medzi 0:00 a 6:00
+        return
+    script = Path(__file__).with_name("heureka.py")
+    if not script.exists():
+        return
+    try:
+        if today in json.loads(script.with_name("heureka_data.json").read_text(encoding="utf-8")).get("dni", {}):
+            _heu["day"] = today
+            return
+    except Exception:
+        pass
+    _heu["day"] = today
+    print(f"{time.strftime('%d.%m. %H:%M')} Spúšťam prieskum cien na Heureke (na pozadí)…")
+    try:
+        subprocess.Popen([sys.executable, str(script)], cwd=str(script.parent),
+                         stdout=open(script.with_name("heureka_log.txt"), "w"), stderr=subprocess.STDOUT)
+    except Exception as e:
+        print(f"[!] heureka: {e}", file=sys.stderr)
 
 
 _vthread = {"on": False}
