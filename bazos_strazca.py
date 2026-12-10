@@ -833,13 +833,17 @@ def evaluate(item, text, repair_ok=None):
     if sp and sp[0] < value * SELL_FACTOR:          # reálne sa predáva lacnejšie, než by sme odhadli
         value = round(sp[0] / SELL_FACTOR)
         notes.append(f"podľa {sp[1]} reálnych predajov ~{sp[0]} €")
-    hn = heureka_new(name)
-    if hn and value * SELL_FACTOR > HEU_CAP * hn:      # nový kus v obchode zlacnel – bazár pôjde za ním
-        value = round(HEU_CAP * hn / SELL_FACTOR)
-        notes.append(f"🛒 nový v obchode ~{hn} € (Heureka) – rátam predaj max ~{round(HEU_CAP * hn)} €")
     madj, mnote = mem_adjust(name, full)
     value += madj
     notes += mnote
+    hkey = name                                        # iPhone má kapacitu v názve, Samsung ju dostane tu
+    if name.startswith("Galaxy"):
+        ssd = mem_info(name, full)[1] or (128 if name.endswith(" FE") else 256)
+        hkey = f"{name} {ssd // 1024} TB" if ssd >= 1024 else f"{name} {ssd} GB"
+    hn = heureka_new(hkey)
+    if hn and value * SELL_FACTOR > HEU_CAP * hn:      # nový kus v obchode je lacnejší – bazár pôjde za ním
+        value = round(HEU_CAP * hn / SELL_FACTOR)
+        notes.append(f"🛒 nový v obchode ~{hn} € (Heureka) – rátam predaj max ~{round(HEU_CAP * hn)} €")
     if too_cheap_console(name, value, item["price"], text):
         return None
     if is_accessory_or_bundle(name, item["title"], item["price"], value):

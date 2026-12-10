@@ -29,38 +29,54 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
                     "Chrome/131.0 Safari/537.36",
       "Accept": "text/html,application/xhtml+xml", "Accept-Language": "sk-SK,sk;q=0.9"}
 
-# (kľúč – rovnaký názov ako v štatistikách, hľadaný výraz, regex ktorý MUSÍ byť v názve produktu)
-def _iph(model, gb, rx):
-    return (f"iPhone {model} {gb} GB", f"apple iphone {model.lower()} {gb}gb", rx + rf".*\b{gb}\s?gb")
+# (názov modelu, hľadaný výraz, regex ktorý MUSÍ byť v názve produktu, sledovať každú kapacitu zvlášť?)
+# Pri kapacitách vznikne kľúč „názov + kapacita“ (napr. „iPhone 15 Pro 256 GB“, „Galaxy S26 Ultra 512 GB“).
+def _iph(model, rx):
+    return (f"iPhone {model}", f"apple iphone {model.lower()}", rx, True)
 
 MODELS = [
-    _iph("18 Pro Max", 256, r"iphone\s*18\s*pro\s*max"), _iph("18 Pro", 256, r"iphone\s*18\s*pro(?!\s*max)"),
-    _iph("17 Pro Max", 256, r"iphone\s*17\s*pro\s*max"), _iph("17 Pro", 256, r"iphone\s*17\s*pro(?!\s*max)"),
-    _iph("17", 256, r"iphone\s*17(?!\s*(pro|e|air))"), _iph("Air", 256, r"iphone\s*air"),
-    _iph("16 Pro Max", 256, r"iphone\s*16\s*pro\s*max"), _iph("16 Pro", 128, r"iphone\s*16\s*pro(?!\s*max)"),
-    _iph("16", 128, r"iphone\s*16(?!\s*(pro|plus|e))"), _iph("16e", 128, r"iphone\s*16\s*e\b"),
-    _iph("15 Pro", 128, r"iphone\s*15\s*pro(?!\s*max)"), _iph("15", 128, r"iphone\s*15(?!\s*(pro|plus))"),
-    _iph("14", 128, r"iphone\s*14(?!\s*(pro|plus))"), _iph("13", 128, r"iphone\s*13(?!\s*(pro|mini))"),
-    ("Galaxy S26 Ultra", "samsung galaxy s26 ultra", r"s26\s*ultra.*256\s?gb"),
-    ("Galaxy S26", "samsung galaxy s26", r"s26(?!\s*(ultra|\+|plus|fe|edge))"),
-    ("Galaxy S26 FE", "samsung galaxy s26 fe", r"s26\s*fe.*128\s?gb"),
-    ("Galaxy S25 Ultra", "samsung galaxy s25 ultra", r"s25\s*ultra.*256\s?gb"),
-    ("Galaxy S25", "samsung galaxy s25", r"s25(?!\s*(ultra|\+|plus|fe|edge))"),
-    ("Galaxy S25 FE", "samsung galaxy s25 fe", r"s25\s*fe.*128\s?gb"),
-    ("Galaxy Z Fold 7", "samsung galaxy z fold7", r"fold\s*7.*256\s?gb"),
-    ("Galaxy Z Flip 7", "samsung galaxy z flip7", r"flip\s*7(?!\s*fe)"),
-    ("PS5 Slim s mechanikou", "playstation 5 slim", r"^(?!.*digital)(?=.*slim).*(playstation\s*5|ps5)"),
-    ("PS5 Slim Digital", "playstation 5 slim digital", r"(playstation\s*5|ps5).*digital"),
-    ("PS5 Pro", "playstation 5 pro", r"^(?!.*portal)(playstation\s*5|ps5)\s*pro"),
-    ("Xbox Series X", "xbox series x", r"series\s*x"),
-    ("Nintendo Switch 2", "nintendo switch 2", r"switch\s*2"),
-    ("MacBook Air M4", "macbook air m4", r"^(?!.*(cto|24\s?gb|32\s?gb|512\s?gb|1\s?tb|2\s?tb|15\")).*air.*\bm4\b"), ("MacBook Air M5", "macbook air m5", r"^(?!.*(cto|24\s?gb|32\s?gb|512\s?gb|1\s?tb|2\s?tb|15\")).*air.*\bm5\b"),
-    ("MacBook Pro 14 M5", "macbook pro 14 m5", r"pro.*\bm5\b(?!\s*(pro|max))"),
-    ("Apple Watch Series 11", "apple watch series 11", r"series\s*11"),
-    ("Apple Watch Ultra 3", "apple watch ultra 3", r"ultra\s*3"),
-    ("Apple Watch SE", "apple watch se 3", r"watch\s*se"),
-    ("Garmin Fenix 8", "garmin fenix 8", r"fenix\s*8(?!\s*pro)"),
+    _iph("18 Pro Max", r"iphone\s*18\s*pro\s*max"), _iph("18 Pro", r"iphone\s*18\s*pro(?!\s*max)"),
+    _iph("17 Pro Max", r"iphone\s*17\s*pro\s*max"), _iph("17 Pro", r"iphone\s*17\s*pro(?!\s*max)"),
+    _iph("17", r"iphone\s*17(?!\s*(pro|e\b|air))"), _iph("Air", r"iphone\s*air"),
+    _iph("16 Pro Max", r"iphone\s*16\s*pro\s*max"), _iph("16 Pro", r"iphone\s*16\s*pro(?!\s*max)"),
+    _iph("16", r"iphone\s*16(?!\s*(pro|plus|e\b))"), _iph("16e", r"iphone\s*16\s*e\b"),
+    _iph("15 Pro Max", r"iphone\s*15\s*pro\s*max"), _iph("15 Pro", r"iphone\s*15\s*pro(?!\s*max)"),
+    _iph("15", r"iphone\s*15(?!\s*(pro|plus))"), _iph("14", r"iphone\s*14(?!\s*(pro|plus))"),
+    _iph("13", r"iphone\s*13(?!\s*(pro|mini))"),
+    ("Galaxy S26 Ultra", "samsung galaxy s26 ultra", r"s26\s*ultra", True),
+    ("Galaxy S26", "samsung galaxy s26", r"s26(?!\s*(ultra|\+|plus|fe|edge))", True),
+    ("Galaxy S26 FE", "samsung galaxy s26 fe", r"s26\s*fe", True),
+    ("Galaxy S25 Ultra", "samsung galaxy s25 ultra", r"s25\s*ultra", True),
+    ("Galaxy S25", "samsung galaxy s25", r"s25(?!\s*(ultra|\+|plus|fe|edge))", True),
+    ("Galaxy S25 FE", "samsung galaxy s25 fe", r"s25\s*fe", True),
+    ("Galaxy Z Fold 7", "samsung galaxy z fold7", r"fold\s*7", True),
+    ("Galaxy Z Flip 7", "samsung galaxy z flip7", r"flip\s*7(?!\s*fe)", True),
+    ("PS5 Slim s mechanikou", "playstation 5 slim", r"^(?!.*digital)(?=.*slim).*(playstation\s*5|ps5)", False),
+    ("PS5 Slim Digital", "playstation 5 slim digital", r"(playstation\s*5|ps5).*digital", False),
+    ("PS5 Pro", "playstation 5 pro", r"^(?!.*portal)(playstation\s*5|ps5)\s*pro", False),
+    ("Xbox Series X", "xbox series x", r"series\s*x", False),
+    ("Nintendo Switch 2", "nintendo switch 2", r"switch\s*2", False),
+    ("MacBook Air M4", "macbook air m4", r"^(?!.*(cto|24\s?gb|32\s?gb|512\s?gb|1\s?tb|2\s?tb|15\")).*air.*\bm4\b", False),
+    ("MacBook Air M5", "macbook air m5", r"^(?!.*(cto|24\s?gb|32\s?gb|512\s?gb|1\s?tb|2\s?tb|15\")).*air.*\bm5\b", False),
+    ("MacBook Pro 14 M5", "macbook pro 14 m5", r"pro.*\bm5\b(?!\s*(pro|max))", False),
+    ("Apple Watch Series 11", "apple watch series 11", r"series\s*11", False),
+    ("Apple Watch Ultra 3", "apple watch ultra 3", r"ultra\s*3", False),
+    ("Apple Watch SE", "apple watch se 3", r"watch\s*se", False),
+    ("Garmin Fenix 8", "garmin fenix 8", r"fenix\s*8(?!\s*pro)", False),
 ]
+_STO = re.compile(r"(\d+)\s?(gb|tb)\b", re.I)
+
+
+def storage(name):
+    """Kapacita úložiska z názvu („12GB/256GB“ → „256 GB“, „1TB“ → „1 TB“); RAM ignoruje."""
+    best = 0
+    for n, u in _STO.findall(name):
+        v = int(n) * (1024 if u.lower() == "tb" else 1)
+        if v in (64, 128, 256, 512, 1024, 2048):
+            best = max(best, v)
+    return (f"{best // 1024} TB" if best >= 1024 else f"{best} GB") if best else None
+
+
 # doplnky, repasy a použité kusy nechceme – zaujíma nás cena nového kusu
 BAD = re.compile(r"kryt|obal|puzdr|púzdr|sklo|fóli|foli|ochran|nabíj|nabij|kábel|kabel|držiak|"
                  r"joy-?con|portal|case|cover|adapt|stojan|repas|renew|refurb|použit|pouzit|rozbal|bazar|second|"
@@ -162,11 +178,12 @@ def survey(sold_prices=None, telegram=None, esc=lambda s: s):
         return []
     sold_prices = sold_prices or {}
     db = json.loads(FILE.read_text(encoding="utf-8")) if FILE.exists() else {}
-    if db.get("v") != 2:                              # staré dáta zo zlého parsera zahodiť
-        db = {"v": 2, "dni": {}, "alert": {}}
+    if db.get("v") != 3:                              # staré dáta (iný formát kľúčov) zahodiť
+        db = {"v": 3, "dni": {}, "alert": {}}
     today = time.strftime("%Y-%m-%d")
     res, log, s = {}, [], requests.Session()
-    for key, q, rx in MODELS:
+    for base, q, rx, bycap in MODELS:
+        key = base
         time.sleep(3 + 3 * random.random())
         try:
             code, html, final = fetch(s, q)
@@ -178,17 +195,20 @@ def survey(sold_prices=None, telegram=None, esc=lambda s: s):
             if code in (403, 429):
                 break                                 # Heureka nás blokuje – skúsime zajtra
             continue
-        found = parse(html, rx)
-        floor = 0.5 * sold_prices.get(key, 0)        # nový kus nebýva lacnejší ako pol bazárovej ceny
-        found = [(p, n) for p, n in found if p >= max(50, floor)]
-        if not found:
+        groups = {}
+        for p, n in parse(html, rx):
+            k = f"{base} {storage(n)}" if bycap and storage(n) else (None if bycap else base)
+            if k and p >= max(50, 0.5 * sold_prices.get(k, 0)):   # nový nebýva lacnejší ako pol bazárovej ceny
+                groups.setdefault(k, []).append((p, n))
+        if not groups:
             DEBUG.mkdir(parents=True, exist_ok=True)
             (DEBUG / (re.sub(r"\W+", "_", key) + ".html")).write_text(html[:400000], encoding="utf-8")
             log.append(f"{key}: nenašlo sa ({final[:80]})")
             continue
-        p, name = min(found)
-        res[key] = round(p)
-        log.append(f"{key}: {round(p)} € – {name[:60]}")
+        for k in sorted(groups, key=lambda k: (len(k), k)):
+            p, name = min(groups[k])
+            res[k] = round(p)
+            log.append(f"{k}: {round(p)} € – {name[:60]}")
     print("\n".join(log))
     if not res:
         return log
@@ -233,9 +253,10 @@ def weekly_lines(sold_prices=None, esc=lambda s: s):
         return []
     now, old = db["dni"][days[-1]], db["dni"][days[max(0, len(days) - 8)]]
     out = ["", "🛒 <b>Heureka – nové kusy</b> (najnižšia cena v obchodoch · zmena za týždeň · bazár)"]
-    for key, _, _ in MODELS:
-        if key not in now:
-            continue
+    order = {m[0]: i for i, m in enumerate(MODELS)}
+    keys = sorted(now, key=lambda k: (min((i for b, i in order.items() if k.startswith(b)), default=99),
+                                      int(re.sub(r"\D", "", storage(k) or "0") or 0) * (1024 if "TB" in k else 1)))
+    for key in keys:
         p, o = now[key], old.get(key)
         ch = f" {'🔻' if (p - o) / o <= -0.03 else '🔺' if (p - o) / o >= 0.03 else '='}{(p - o) / o * 100:+.0f} %" if o else ""
         bz = sold_prices.get(key) if sold_prices else None
