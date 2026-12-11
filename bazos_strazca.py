@@ -651,6 +651,26 @@ def heureka_new(name):
 
 PRICES_FILE = Path(__file__).with_name("ceny.json")   # automaticky prepočítané ceny (python ceny.py)
 _prices = {"mtime": None, "data": {}}
+TREND_URL = "https://raw.githubusercontent.com/redblacck4-code/bazos-statistiky/main/data/web.json"
+TREND_MIN = 0.85                 # najviac −15 %; zdraženie sa nepoužíva (opatrnosť pri nákupe)
+_trend = {"t": 0, "data": {}}
+
+
+def trend(name):
+    """Denný trend zo štatistík: o koľko zlacneli predaje modelu od nedeľného prieskumu (1.0 = bez zmeny)."""
+    if time.time() - _trend["t"] > 3 * 3600:
+        _trend["t"] = time.time()
+        try:
+            d = requests.get(TREND_URL, timeout=20).json()
+            _trend["data"] = {x["m"]: x["tr"] for x in d.get("modely", []) if x.get("tr")}
+        except Exception:
+            pass                     # bez siete ostane posledný známy trend
+    best = None
+    for m in _trend["data"]:
+        if (name == m or name.startswith(m + " ")) and (best is None or len(m) > len(best)):
+            best = m
+    f = _trend["data"].get(best, 1.0) if best else 1.0
+    return max(TREND_MIN, f) if f < 0.98 else 1.0
 
 
 def market_prices():
@@ -684,7 +704,8 @@ def estimate(title, text, raw=False):
     if r and not raw:
         mp = market_prices().get(r[0])
         if mp:
-            return r[0], int(mp), r[2]
+            tf = trend(r[0])
+            return r[0], int(round(mp * tf)), r[2] + ([f"📉 trh od nedele {round((tf - 1) * 100)} %"] if tf < 1 else [])
     return r
 
 
