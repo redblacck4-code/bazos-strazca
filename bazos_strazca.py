@@ -39,12 +39,12 @@ REGIONS = {
     "958": ("Partizánske", 0), "957": ("Bánovce n. B.", 0),
     # ~40–50 min
     "965": ("Žiar n. Hronom", 10), "966": ("Žarnovica", 10), "967": ("Kremnica", 15),
-    "955": ("Topoľčany", 15), "956": ("Topoľčany – okolie", 15),
+    "955": ("Topoľčany", 0), "956": ("Topoľčany – okolie", 0),   # odvoz cez známych – zadarmo
     "038": ("Turčianske Teplice", 15), "039": ("Turčianske Teplice", 15),
     # ~1 h
-    "949": ("Nitra", 25), "950": ("Nitra – okolie", 25), "951": ("Nitra – okolie", 25),
-    "953": ("Zlaté Moravce", 20),
-    "911": ("Trenčín", 25), "912": ("Trenčín – okolie", 25), "913": ("Trenčín – okolie", 25),
+    "949": ("Nitra", 0), "950": ("Nitra – okolie", 0), "951": ("Nitra – okolie", 0),   # sestra – zadarmo
+    "953": ("Zlaté Moravce", 0),   # známi – zadarmo
+    "911": ("Trenčín", 0), "912": ("Trenčín – okolie", 0), "913": ("Trenčín – okolie", 0),   # kamarát – zadarmo
     "914": ("Trenč. Teplice / Nemšová", 25),
     "018": ("Dubnica / Nová Dubnica", 25), "019": ("Ilava", 25),
     "974": ("Banská Bystrica", 25), "975": ("Banská Bystrica – okolie", 25), "976": ("BB – okolie", 25),
