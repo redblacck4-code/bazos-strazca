@@ -23,6 +23,7 @@ FILE = Path(os.getenv("HEUREKA_FILE") or Path(__file__).with_name("heureka_data.
 DEBUG = FILE.with_name("heureka_debug")
 URL = "https://raw.githubusercontent.com/redblacck4-code/bazos-strazca/main/heureka.json"
 SOLD_URL = "https://raw.githubusercontent.com/redblacck4-code/bazos-statistiky/main/data/predajne_ceny.json"
+MAX_DROP_PCT = 35       # väčší pokles berieme ako chybu parsera
 DROP_PCT = 5            # upozornenie, keď cena klesne aspoň o toľko % oproti priemeru posledných 7 dní
 KEEP_DAYS = 400
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -231,20 +232,23 @@ def check_alerts(telegram, state_path, sold_prices=None, esc=lambda s: s):
     v obchodoch zlacnel o DROP_PCT % a viac oproti priemeru predošlých 7 dní, pošle správu (raz za deň)."""
     db = _load()
     days = sorted(db.get("dni", {}))
-    if len(days) < 3:
+    if len(days) < 4:
         return
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     if state.get("day") == days[-1]:
         return                                        # tento deň už skontrolovaný
-    today, past = db["dni"][days[-1]], days[-8:-1]
+    today, yday, past = db["dni"][days[-1]], db["dni"][days[-2]], days[-9:-2]
     alerts = []
     for key, p in today.items():
+        if key not in yday:
+            continue
+        p = max(p, yday[key])             # zlacnenie musí platiť 2 dni po sebe (jeden chybný deň = žiadny poplach)
         prev = [db["dni"][d][key] for d in past if key in db["dni"][d]]
         if len(prev) < 2:
             continue
-        ref = statistics.mean(prev)
+        ref = statistics.median(prev)
         ch = (p - ref) / ref * 100
-        if ch <= -DROP_PCT:
+        if -MAX_DROP_PCT < ch <= -DROP_PCT:   # viac ako −35 % = skoro isto iný produkt (repas, bazár), nie zlacnenie
             bz = f" · bazár ~{sold_prices[key]} €" if sold_prices and key in sold_prices else ""
             alerts.append(f"• <b>{esc(key)}</b> nový: {round(ref)} → <b>{p} €</b> ({ch:+.0f} %){bz}")
     if alerts:

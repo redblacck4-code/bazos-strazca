@@ -638,12 +638,18 @@ _heu_cache = {"mtime": None, "ceny": {}}
 
 
 def heureka_new(name):
-    """Najnižšia cena nového kusu na Heureke (posledný deň), alebo None."""
+    """Cena nového kusu na Heureke – medián posledných 3 dní (jeden chybný deň neprepíše cenu), alebo None."""
     try:
         mt = HEU_FILE.stat().st_mtime
         if mt != _heu_cache["mtime"]:
             dni = json.loads(HEU_FILE.read_text(encoding="utf-8")).get("dni", {})
-            _heu_cache.update(mtime=mt, ceny=dni[max(dni)] if dni else {})
+            last = [dni[d] for d in sorted(dni)[-3:]]
+            keys = {k for d in last for k in d}
+            ceny = {}
+            for k in keys:
+                v = sorted(d[k] for d in last if k in d)
+                ceny[k] = v[len(v) // 2]
+            _heu_cache.update(mtime=mt, ceny=ceny)
     except Exception:
         return None
     return _heu_cache["ceny"].get(name)
