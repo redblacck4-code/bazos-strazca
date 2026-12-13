@@ -55,9 +55,9 @@ REGIONS = {
 }
 SECTIONS = ["mobil", "pc"]   # mobil.bazos.sk, pc.bazos.sk
 PAGES = 3                    # koľko strán (po 20) prejsť v každej sekcii (celé SK, každé 2–3 min stačí)
-MIN_PROFIT = int(os.getenv("MIN_PROFIT", "100"))
+MIN_PROFIT = int(os.getenv("MIN_PROFIT", "90"))
 MIN_PROFIT_PCT = float(os.getenv("MIN_PROFIT_PCT", "0.10"))   # drahé veci: aspoň 10 % z ceny (viazané peniaze, riziko)
-MIN_PROFIT_ABS = int(os.getenv("MIN_PROFIT_ABS", "100"))     # absolútne minimum – pod 100 € sa neoplatí ísť
+MIN_PROFIT_ABS = int(os.getenv("MIN_PROFIT_ABS", "90"))      # absolútne minimum – pod 90 € sa neoplatí ísť
 SLOW_EXTRA = int(os.getenv("SLOW_EXTRA", "40"))               # pomaly predajné modely: +40 € k zisku
 SLOW_RE = re.compile(r"z flip|z fold|imac|mac mini|epix|venu|instinct", re.I)   # Fold/Flip 8 tiež
 SELL_FACTOR = 0.93           # reálne predáš ~7 % pod bežnou inzerovanou cenou
