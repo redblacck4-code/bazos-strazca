@@ -558,22 +558,80 @@ def detail_page(url):
             town = re.sub(r"[\d:]+", " ", m.group(1)[psc.end():psc.end() + 40]).split("  ")[0].strip()
             town = re.split(r"\s(Videlo|Vidělo|Meno|Cena|Pridané)\b", town)[0].strip() or "?"
             loc = f"{town} {psc.group(1)} {psc.group(2)}"
+    link = next((a["href"] for a in soup.select("a[href]") if "hodnot" in a["href"]), "")
+    if link and not link.startswith("http"):
+        link = "https://www.bazos.sk" + ("" if link.startswith("/") else "/") + link
+    ph = re.search(r"Telef[oó]n:?\s*(\+?421\s?|0)(\d{3})\s?(\d{3})\s?(\d{3})", full)
+    _seller[url] = (link, f"0{ph.group(2)}{ph.group(3)}{ph.group(4)}" if ph else "")
     if len(_detail_cache) > 300:
         _detail_cache.clear()
+        _seller.clear()
     _detail_cache[url] = (time.time(), text, loc)
     return text, loc
+
+
+# ---- podvodníci: ručne blokovaní (telefón / časť odkazu na profil) + automaticky podľa zlých hodnotení
+_seller = {}                                   # url inzerátu -> (odkaz na hodnotenia predajcu, telefón)
+BLOCK_FILE = Path(__file__).with_name("blokovani.txt")   # jeden telefón alebo kus odkazu na riadok
+BLOCK_DEFAULT = {"0944809753"}                 # „Peter“, Bratislava – 2× hodnotený ako podvodník (12/2026)
+BAD_RATING = re.compile(r"podvod|scam|neposlal|nepošle|neposle|nekupujte|z[aá]loh\w*\s+(dopredu|vopred)|pozor\s+na|"
+                        r"nedoru[cč]|okradn|zlodej", re.I)
+_rating_cache = {}
+
+
+def blocked_list():
+    try:
+        extra = {ln.strip().replace(" ", "") for ln in BLOCK_FILE.read_text(encoding="utf-8").splitlines()
+                 if ln.strip() and not ln.startswith("#")}
+    except OSError:
+        extra = set()
+    return BLOCK_DEFAULT | extra
+
+
+def seller_bad(url):
+    """(\"block\", dôvod) = neposielať · (\"warn\", dôvod) = poslať s varovaním · None = v poriadku."""
+    if url not in _seller:
+        detail_page(url)
+    link, phone = _seller.get(url, ("", ""))
+    for b in blocked_list():
+        if (phone and b == phone) or (link and b in link):
+            return "block", f"blokovaný predajca {b}"
+    if not link:
+        return None
+    c = _rating_cache.get(link)
+    if not c or time.time() - c[0] > 12 * 3600:
+        html = fetch(link)
+        txt = BeautifulSoup(html, "html.parser").get_text(" ", strip=True) if html else ""
+        parts = re.split(r"Hodnotenie od:", txt)[:-1]          # každá časť končí textom jedného hodnotenia
+        hits = [BAD_RATING.search(p[-400:]) for p in parts]
+        bad = [m.group(0) for m in hits if m]
+        m = re.search(r"hodnotenia\s+u[zž][ií]vate[lľ]a\s*\((\d+)\)", txt, re.I)
+        total = int(m.group(1)) if m else len(parts)
+        c = (time.time(), len(bad), max(total, len(bad)), bad[0] if bad else "")
+        if len(_rating_cache) > 500:
+            _rating_cache.clear()
+        _rating_cache[link] = c
+    _, nbad, total, word = c
+    if not nbad:
+        return None
+    if nbad * 2 > total:                                       # väčšina hodnotení je zlá = podvodník
+        if phone:
+            BLOCK_DEFAULT.add(phone)
+        return "block", f"zlé hodnotenia {nbad} z {total} („{word}“)"
+    return "warn", f"⚠️ predajca má zlé hodnotenie {nbad} z {total} („{word}“) – pozri profil"
 
 
 def detail_text(url):
     return detail_page(url)[0]
 
 
-# Okresy, ktoré bot vynecháva: Komárno, Dunajská Streda, Rimavská Sobota, Lučenec, Rožňava
+# Okresy, ktoré bot vynecháva: Komárno, Dunajská Streda, Rimavská Sobota, Lučenec, Veľký Krtíš, Rožňava, Senica
 EXCLUDE_PSC = {
     "945", "946", "947",          # Komárno, Kolárovo, Hurbanovo
     "929", "930", "931",          # Dunajská Streda, Veľký Meder, Šamorín
     "979", "980",                 # Rimavská Sobota, Hnúšťa, Tisovec
     "984", "985", "986",          # Lučenec, Fiľakovo
+    "990", "991", "992",          # Veľký Krtíš, Modrý Kameň, Dolná Strehová
     "048", "049",                 # Rožňava, Dobšiná
     "905",                        # Senica
 }
@@ -1512,6 +1570,12 @@ def handle_items(items, state, depth, max_id, first_run):
                 continue
         if not ev:
             continue
+        bad = seller_bad(it["url"])
+        if bad and bad[0] == "block":
+            print(f"{time.strftime('%d.%m. %H:%M')} preskočené {it['id']}: {bad[1]}")
+            continue
+        if bad:
+            ev["notes"].insert(0, bad[1])
         tag = {"posta": " 📦", "znami": " 🤝BA", "kosice": " 🤝KE"}.get(mode, "")
         an = None
         if prev is None and it.get("pub"):
