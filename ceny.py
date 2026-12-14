@@ -24,7 +24,7 @@ _load_env()
 # (sekcia Bazoša, hľadaný text, počet strán po 20)
 Q = []
 for n in range(12, 19):
-    Q.append(("mobil", f"iphone {n}", 2))
+    Q.append(("mobil", f"iphone {n}", 3))               # 3 strany – aby mali dosť kusov aj 12, 13 Pro, 14 Pro, 15, 17
 Q += [("mobil", "iphone 16e", 1), ("mobil", "iphone air", 1)]
 Q += [("pc", f"macbook air m{n}", 2) for n in range(1, 6)]
 Q += [("pc", f"macbook pro m{n}", 2) for n in range(1, 6)]
@@ -148,27 +148,50 @@ try:
 except Exception as e:
     sold_note = f"🏷 Skutočné predaje: nedostupné ({e.__class__.__name__}), použité len inzeráty"
 print(sold_note)
-for name in sorted(prices, key=lambda n: (n.split()[0], n)):
-    ps = sorted(prices[name])
-    if len(ps) < MIN_N:
-        continue
-    k = max(0, min(len(ps) - 1, round((len(ps) - 1) * PCT / 100)))
-    market = round(ps[k] / b.SELL_FACTOR / 5) * 5          # bot predáva ~7 % pod touto cenou -> predaj ≈ percentil
-    market = max(market, round(0.8 * statistics.median(ps) / 5) * 5)   # pri málo kusoch jeden lacný (vadný) neťahá cenu dole
-    base = values[name]                                    # predvolená cena v kóde
-    sp, stxt = sold.get(name), ""
-    if sp and sp.get("n", 0) >= 5:
-        sold_val = sp["cena"] * 0.97 / b.SELL_FACTOR       # ~3 % sa ešte zjedná; prepočet na "bežnú" cenu
-        w = min(0.7, sp["n"] / 20)                         # čím viac predaných kusov, tým väčšia váha (max 70 %)
-        market = (1 - w) * market + w * sold_val
+SOLD_MAIN = 8          # aspoň toľko reálnych predajov = hlavná cena je predajná cena, nie percentil inzerátov
+SMALL_N = 10           # menej inzerátov (a málo predajov) = cena sa za týždeň zmení najviac o ±MAX_STEP
+MAX_STEP = 0.07
+
+
+def _base(name):
+    if name in values:
+        return values[name]
+    e = b.estimate(name, name, raw=True)
+    return e[1] if e and e[0] == name else None
+
+
+names = set(n for n in prices if len(prices[n]) >= MIN_N)
+names |= {n for n, sp in sold.items() if sp.get("n", 0) >= SOLD_MAIN and "cena" in sp and _base(n)}   # aj modely bez dosť inzerátov
+for name in sorted(names, key=lambda n: (n.split()[0], n)):
+    ps = sorted(prices.get(name, []))
+    base = _base(name)                                     # predvolená cena v kóde
+    sp, stxt, src = sold.get(name), "", ""
+    sold_val = sp["cena"] * 0.97 / b.SELL_FACTOR if sp and "cena" in sp else None   # ~3 % sa ešte zjedná; na "bežnú" cenu
+    if sp and sp.get("n", 0) >= SOLD_MAIN:
+        market, src = sold_val, " · podľa predajov"        # dosť reálnych predajov = tie rozhodujú
         stxt = f", predané za ~{sp['cena']} € ({sp['n']} ks)"
-    val = int(max(0.6 * base, min(1.4 * base, market)))   # poistka proti nezmyslom
-    val = round(val / 5) * 5
+    elif len(ps) >= MIN_N:
+        k = max(0, min(len(ps) - 1, round((len(ps) - 1) * PCT / 100)))
+        market = round(ps[k] / b.SELL_FACTOR / 5) * 5      # bot predáva ~7 % pod touto cenou -> predaj ≈ percentil
+        market = max(market, round(0.8 * statistics.median(ps) / 5) * 5)   # jeden lacný (vadný) kus neťahá cenu dole
+        if sp and sp.get("n", 0) >= 5:
+            w = min(0.7, sp["n"] / 20)                     # čím viac predaných kusov, tým väčšia váha
+            market = (1 - w) * market + w * sold_val
+            stxt = f", predané za ~{sp['cena']} € ({sp['n']} ks)"
+    else:
+        continue
+    lo, hi = (0.5, 2.0) if src else (0.6, 1.4)             # pri 8+ predajoch veríme trhu viac než starej cene v kóde
+    val = int(max(lo * base, min(hi * base, market)))      # poistka proti nezmyslom
     prev = int(old.get(name, base))
+    if len(ps) < SMALL_N and not (sp and sp.get("n", 0) >= SOLD_MAIN):   # málo dát = malý krok za týždeň
+        val = int(max(prev * (1 - MAX_STEP), min(prev * (1 + MAX_STEP), val)))
+        src = " · obmedzené na ±7 % (málo dát)" if abs(val - market) > 5 else src
+    val = round(val / 5) * 5
     new[name] = val
     diff = (val - prev) / prev * 100
     mark = "🔺" if diff >= 5 else ("🔻" if diff <= -5 else "✅")
-    lines.append(f"{mark} {name}: {prev} → {val} €, reálny predaj ~{round(val * b.SELL_FACTOR / 5) * 5} € (medián inzerátov {round(statistics.median(ps) / 5) * 5} €, {len(ps)} ks{stxt})")
+    med = f"medián inzerátov {round(statistics.median(ps) / 5) * 5} €, {len(ps)} ks" if ps else "bez dosť inzerátov"
+    lines.append(f"{mark} {name}: {prev} → {val} €, bezpečná cena ~{round(val * b.SELL_FACTOR / 5) * 5} € ({med}{stxt}){src}")
     if abs(diff) >= 5:
         upd.append(f"{name}: {prev} → {val} €")
 json.dump({"v": 2, "updated": time.time(), "percentil": PCT, "ceny": new}, open(jpath, "w", encoding="utf-8"),
@@ -201,7 +224,8 @@ gh_status = push_github({"updated": time.time(), "ceny": new})
 print("\n" + gh_status)
 
 head = (f"📊 Prieskum cien Bazoš {time.strftime('%d.%m.%Y')} – {len(seen)} inzerátov, {len(lines)} modelov\n"
-        f"Bot odteraz počíta s týmito cenami (reálny predaj ≈ {PCT}. percentil inzerátov). Nič netreba meniť.")
+        f"Bot odteraz počíta s týmito cenami. Pri 8+ predajoch rozhodujú reálne predaje, inak {PCT}. percentil inzerátov.\n"
+        f"„Bezpečná cena“ = za koľko predáš (bežná × 0,93), nie skutočný predaj – ten je v „predané za“.")
 out = "\n".join([head, ""] + lines + ["", "Zmeny o 5 % a viac:"] + (upd or ["žiadne"]))
 out += "\n\n" + sold_note + "\n🌐 Stránka Flip ceny: " + gh_status
 print("\n\n" + out)
