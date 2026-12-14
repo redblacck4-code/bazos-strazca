@@ -1962,9 +1962,6 @@ def loop(interval):
                 main()
             except Exception as e:                      # nech jedna chyba nezastaví strážcu
                 print(f"{time.strftime('%d.%m. %H:%M')} [!] chyba v behu: {e}", file=sys.stderr)
-            if time.time() - last_cache_clear > 3600:   # porovnania áut obnov raz za hodinu
-                _comp_cache.clear()
-                last_cache_clear = time.time()
             wait = interval * random.uniform(0.8, 1.2) - (time.time() - start)   # nepravidelný rytmus
             if random.random() < BREAK_CHANCE:
                 wait = random.uniform(2, 4) * 60                                 # občasná dlhšia prestávka
