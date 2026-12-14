@@ -177,10 +177,11 @@ OTHER = [
     (r"z\s*flip\s*7|flip\s*7", "Galaxy Z Flip 7", 560),
     (r"z\s*flip\s*6|flip\s*6", "Galaxy Z Flip 6", 370),
     (r"z\s*flip\s*5|flip\s*5", "Galaxy Z Flip 5", 250),
-    (r"watch\s*ultra\s*4(?!\d)", "Apple Watch Ultra 4", 650),            # september 2026
-    (r"watch\s*ultra\s*3(?!\d)", "Apple Watch Ultra 3", 445),
-    (r"watch\s*ultra\s*2(?!\d)", "Apple Watch Ultra 2", 390),
-    (r"apple\s*watch\s*ultra|watch\s*ultra\s*1", "Apple Watch Ultra", 265),
+    # klony („dt watch ultra 11 pro“, „smart watch ultra“…) nie sú Apple – vyradí ich začiatok vzoru
+    (r"(?s)^(?!.*\b(dt\s*(no\.?\s*)?\d|dt\s*watch|hw\s*\d|z\s*\d{2}\s*ultra|smart\s*watch|smartwatch|klon|replik|k[oó]pi[ae])).*watch\s*ultra\s*4(?!\d)", "Apple Watch Ultra 4", 650),            # september 2026
+    (r"(?s)^(?!.*\b(dt\s*(no\.?\s*)?\d|dt\s*watch|hw\s*\d|z\s*\d{2}\s*ultra|smart\s*watch|smartwatch|klon|replik|k[oó]pi[ae])).*watch\s*ultra\s*3(?!\d)", "Apple Watch Ultra 3", 445),
+    (r"(?s)^(?!.*\b(dt\s*(no\.?\s*)?\d|dt\s*watch|hw\s*\d|z\s*\d{2}\s*ultra|smart\s*watch|smartwatch|klon|replik|k[oó]pi[ae])).*watch\s*ultra\s*2(?!\d)", "Apple Watch Ultra 2", 390),
+    (r"(?s)^(?!.*\b(dt\s*(no\.?\s*)?\d|dt\s*watch|hw\s*\d|z\s*\d{2}\s*ultra|smart\s*watch|smartwatch|klon|replik|k[oó]pi[ae])).*(apple\s*watch\s*ultra|watch\s*ultra\s*1(?!\d))", "Apple Watch Ultra", 265),
     (r"(?s)^(?!.*(galaxy|samsung|huawei|xiaomi|amazfit|garmin)).*watch\s*(series\s*)?12\b", "Apple Watch Series 12", 330),
     (r"(?s)^(?!.*(galaxy|samsung|huawei|xiaomi|amazfit|garmin)).*watch\s*(series\s*)?11\b", "Apple Watch Series 11", 300),
     (r"(?s)^(?!.*(galaxy|samsung|huawei|xiaomi|amazfit|garmin)).*watch\s*(series\s*)?10\b", "Apple Watch Series 10", 250),
@@ -447,18 +448,29 @@ _catchup = [True]         # po štarte / noci / výpadku prejdi viac strán, nec
 CATCHUP_PAGES = int(os.getenv("CATCHUP_PAGES", "12"))
 _day = {"date": "", "alerts": 0, "offline_min": 0, "sent": False}
 COOLDOWN = 600            # pri zablokovaní Bazošom pauza 10 minút
-_http = requests.Session()
+import threading
+_tl = threading.local()                    # každé vlákno (hlavné, rýchla kontrola, Vinted) má vlastné spojenie
+_lock = threading.Lock()
+_alerted = {}                              # id -> čas: čo už odišlo do Telegramu (ochrana pred dvojitým upozornením)
 
 
-def fetch(url):
-    """Šetrné sťahovanie: krátka pauza pred každou požiadavkou, pri zablokovaní (403/429/503) dlhá pauza."""
+def _session():
+    s = getattr(_tl, "s", None)
+    if s is None:
+        s = _tl.s = requests.Session()
+    return s
+
+
+def fetch(url, quick=False):
+    """Šetrné sťahovanie: krátka pauza pred každou požiadavkou, pri zablokovaní (403/429/503) dlhá pauza.
+    quick=True: detail inzerátu / RSS / hodnotenia – kratšia pauza, lebo rozhodujú sekundy."""
     global _blocked_until
     if time.time() < _blocked_until:
         return None
     for attempt in range(2):
-        time.sleep(1.2 + random.random())
+        time.sleep((0.3 + random.random() * 0.4) if quick else (1.2 + random.random()))
         try:
-            r = _http.get(url, headers=UA, timeout=20)
+            r = _session().get(url, headers=UA, timeout=20)
         except requests.RequestException as e:
             if isinstance(e, requests.ConnectionError):
                 if not _offline[0]:
@@ -543,7 +555,7 @@ def detail_page(url):
     c = _detail_cache.get(url)
     if c and time.time() - c[0] < 600:
         return c[1], c[2]
-    html = fetch(url)
+    html = fetch(url, quick=True)
     if not html:
         return "", ""
     soup = BeautifulSoup(html, "html.parser")
@@ -588,8 +600,9 @@ def blocked_list():
     return BLOCK_DEFAULT | extra
 
 
-def seller_bad(url):
-    """(\"block\", dôvod) = neposielať · (\"warn\", dôvod) = poslať s varovaním · None = v poriadku."""
+def seller_bad(url, fetch_ok=True):
+    """(\"block\", dôvod) = neposielať · (\"warn\", dôvod) = poslať s varovaním · None = v poriadku.
+    fetch_ok=False: len blokovaní a už známe hodnotenia (bez sťahovania – upozornenie nečaká)."""
     if url not in _seller:
         detail_page(url)
     link, phone = _seller.get(url, ("", ""))
@@ -599,8 +612,10 @@ def seller_bad(url):
     if not link:
         return None
     c = _rating_cache.get(link)
+    if (not c or time.time() - c[0] > 12 * 3600) and not fetch_ok:
+        return None
     if not c or time.time() - c[0] > 12 * 3600:
-        html = fetch(link)
+        html = fetch(link, quick=True)
         txt = BeautifulSoup(html, "html.parser").get_text(" ", strip=True) if html else ""
         parts = re.split(r"Hodnotenie od:", txt)[:-1]          # každá časť končí textom jedného hodnotenia
         hits = [BAD_RATING.search(p[-400:]) for p in parts]
@@ -1551,7 +1566,6 @@ def handle_items(items, state, depth, max_id, first_run):
             forget(state, it["id"], prev)          # detail sa nenačítal pre výpadok – skús v ďalšom kole
             return alerts, True
         text = text or it["snippet"]
-        time.sleep(1)
         ev = evaluate(it, text)
         if ev:
             ev["profit"] -= travel
@@ -1570,7 +1584,7 @@ def handle_items(items, state, depth, max_id, first_run):
                 continue
         if not ev:
             continue
-        bad = seller_bad(it["url"])
+        bad = seller_bad(it["url"], fetch_ok=False)      # hodnotenia sa overia až po odoslaní (šetrí ~1 s)
         if bad and bad[0] == "block":
             print(f"{time.strftime('%d.%m. %H:%M')} preskočené {it['id']}: {bad[1]}")
             continue
@@ -1585,11 +1599,27 @@ def handle_items(items, state, depth, max_id, first_run):
             an = age_note(it["id"])
         if an:
             ev["notes"].append(an)
+        key = f"{it['id']}:{it['price']}"
+        with _lock:
+            if key in _alerted:
+                continue                  # už poslalo druhé vlákno (rýchla kontrola / veľké kolo)
+            _alerted[key] = time.time()
+            if len(_alerted) > 3000:
+                for k in sorted(_alerted, key=_alerted.get)[:1000]:
+                    _alerted.pop(k, None)
         if send_telegram(compact_alert(icon, ev["name"], it["price"], ev["profit"], ev["value"],
                                        it["url"], short_loc(it["loc"]) + tag, short_notes(ev["notes"]), prev, it["id"]),
                          preview=it["url"], opravy=to_repair):
             alerts += 1
+            if not bad:
+                late = seller_bad(it["url"])
+                if late:
+                    send_telegram(("⛔ NEKUPUJ – " if late[0] == "block" else "") +
+                                  f"{ev['name']} {it['price']} € (č. {it['id']}): {late[1].replace('⚠️ ', '')}",
+                                  preview=False, opravy=to_repair)
         else:
+            with _lock:
+                _alerted.pop(key, None)
             forget(state, it["id"], prev)          # neodišlo – pošle sa v ďalšom kole
     return alerts, False
 
@@ -1612,6 +1642,8 @@ def main():
         _last_targeted = time.time()
     state = load_state()
     first_run = not state
+    snap = _fstate.copy()                 # kópia je atomická – vlákno rýchlej kontroly medzitým môže zapisovať
+    state.update({k: v for k, v in snap.items() if k not in state})                   # čo už spracovala rýchla kontrola, veľké kolo znova neotvára
     alerts = 0
     # zoznam stránok na prejdenie: najnovšie inzeráty v sekciách + cielené hľadania konzol
     pages = []
@@ -1638,11 +1670,12 @@ def main():
     max_id = max(nums) if nums else 0
 
     done_secs = set()                 # sekcie, kde sme už narazili na videné inzeráty
-    _fast["last"] = time.time()          # veľké kolo začína RSS (najnovšie inzeráty)
-    try:
-        alerts += process_rss(state, first_run)
-    except Exception as e:
-        print(f"[!] RSS: {e}", file=sys.stderr)
+    if not _fthread["on"] or first_run:
+        _fast["last"] = time.time()          # veľké kolo začína RSS (najnovšie inzeráty)
+        try:
+            alerts += process_rss(state, first_run)
+        except Exception as e:
+            print(f"[!] RSS: {e}", file=sys.stderr)
     for sec, query, off, depth in pages:
         if off and query.startswith("?hledat=&") and sec in done_secs:
             continue                      # hlbšie strany netreba – nové sú len na začiatku
@@ -1691,12 +1724,29 @@ def main():
     print(f"{time.strftime('%d.%m. %H:%M')} Hotovo. Upozornení: {alerts}{' (prvý beh)' if first_run else ''}{fastn}{blocked}")
 
 
-FAST_SEC = int(os.getenv("FAST_SEC", "20"))     # rýchla kontrola 1. strany najnovších (mobil + pc) každých X s; 0 = vypnuté
+FAST_SEC = int(os.getenv("FAST_SEC", "12"))     # rýchla kontrola najnovších (RSS mobil + pc) každých X s; 0 = vypnuté
+_fthread = {"on": False}
+_fstate = {}                                     # videné inzeráty rýchlej kontroly (v pamäti, zlučuje sa s hlavným stavom)
 
 
 # ---- RSS: najnovšie inzeráty bez topovaných (zoznam v sekcii má prvých ~10 strán topovaných)
 RSS_URLS = {"mobil": "https://www.bazos.sk/rss.php?rub=mo", "pc": "https://www.bazos.sk/rss.php?rub=pc"}
 _rss_found = set()
+_rss_ages = []                     # oneskorenie RSS – vypisuje sa každých 30 min do logu
+_rss_rep = [time.time()]
+
+
+def rss_report():
+    if time.time() - _rss_rep[0] < 1800:
+        return
+    _rss_rep[0] = time.time()
+    a = sorted(_rss_ages)
+    _rss_ages.clear()
+    if a:
+        msg = (f"RSS oneskorenie (30 min, {len(a)} nových): najrýchlejšie {a[0]:.0f} s, "
+               f"medián {a[len(a) // 2]:.0f} s, 90 % do {a[int(len(a) * 0.9)]:.0f} s")
+        print(f"{time.strftime('%d.%m. %H:%M')} {msg}")
+        _day["rss"] = msg
 
 
 def rss_url(sec):
@@ -1747,12 +1797,14 @@ def process_rss(state, first_run=False):
     alerts = 0
     for sec in SECTIONS:
         u = rss_url(sec)
-        xml = fetch(u) if u else None
+        xml = fetch(u, quick=True) if u else None
         if not xml:
             continue
         items = parse_rss(xml)
         note_ids(items)
         for it in items:
+            if it["id"] not in state and it.get("pub") and not first_run:
+                _rss_ages.append(max(0, time.time() - it["pub"]))   # ako starý je inzerát, keď ho prvýkrát vidíme
             if it["id"] in state or it["price"] < 50 or TITLE_ACCESSORY.search(it["title"]):
                 state.setdefault(it["id"], it["price"])     # bez ceny / príslušenstvo – len zapamätaj
                 continue
@@ -1789,6 +1841,50 @@ def fast_check():
     if alerts:
         _day["alerts"] += alerts
         print(f"{time.strftime('%d.%m. %H:%M')} Rýchla kontrola: upozornení {alerts}")
+
+
+def fast_loop():
+    """Rýchla kontrola vo vlastnom vlákne – beží stále, aj keď hlavné kolo prechádza stránky a hľadania.
+    Predtým stála počas veľkého kola (30–60 s naslepo) – odtiaľ oneskorené upozornenia."""
+    mtime = 0.0
+    while True:
+        try:
+            if quiet_seconds():
+                time.sleep(60)
+                continue
+            start = time.time()
+            if time.time() >= _blocked_until and not _offline[0] and not _catchup[0]:
+                try:
+                    m = STATE_FILE.stat().st_mtime
+                except OSError:
+                    m = 0.0
+                if m != mtime:                    # hlavné kolo uložilo stav – prevezmi, čo videlo
+                    mtime = m
+                    disk = load_state()
+                    with _lock:
+                        for k, v in disk.items():
+                            _fstate.setdefault(k, v)
+                if _fstate:
+                    n = process_rss(_fstate)
+                    _fast["n"] += 1
+                    rss_report()
+                    if n:
+                        _day["alerts"] += n
+                        print(f"{time.strftime('%d.%m. %H:%M:%S')} Rýchla kontrola: upozornení {n}")
+                    with _lock:
+                        if len(_fstate) > STATE_MAX:
+                            for k in list(_fstate)[:len(_fstate) - STATE_MAX]:
+                                _fstate.pop(k, None)
+            time.sleep(max(2, FAST_SEC * random.uniform(0.85, 1.15) - (time.time() - start)))
+        except Exception as e:
+            print(f"{time.strftime('%d.%m. %H:%M')} [!] rýchla kontrola: {e}", file=sys.stderr)
+            time.sleep(20)
+
+
+def start_fast_thread():
+    if FAST_SEC and not _fthread["on"]:
+        threading.Thread(target=fast_loop, daemon=True, name="rychla").start()
+        _fthread["on"] = True
 
 
 BREAK_CHANCE = float(os.getenv("BREAK_CHANCE", "0"))      # prestávky vypnuté – dobré ponuky miznú do pár minút
@@ -1834,7 +1930,8 @@ def daily_summary():
     _day["sent"] = True
     off = _day["offline_min"]
     send_telegram(f"🌙 Bot beží ✅ Dnes {_day['alerts']} upozornení"
-                  + (f", bez internetu spolu {off} min" if off else ", internet celý deň OK") + ".", preview=False)
+                  + (f", bez internetu spolu {off} min" if off else ", internet celý deň OK") + "."
+                  + (f"\n{_day['rss']}" if _day.get("rss") else ""), preview=False)
 
 
 def loop(interval):
@@ -1843,6 +1940,7 @@ def loop(interval):
     last_cache_clear = time.time()
     heartbeat(force=True)
     start_vinted_thread()
+    start_fast_thread()
     while True:
         try:
             heartbeat()
@@ -1874,7 +1972,7 @@ def loop(interval):
             while time.time() < end:                    # medzi behmi Bazoša kontroluj Vinted častejšie
                 heartbeat()
                 vinted_tick()
-                if FAST_SEC and time.time() - _fast["last"] >= FAST_SEC * random.uniform(0.85, 1.15) and end - time.time() > 4:
+                if FAST_SEC and not _fthread["on"] and time.time() - _fast["last"] >= FAST_SEC * random.uniform(0.85, 1.15) and end - time.time() > 4:
                     _fast["last"] = time.time()
                     _fast["n"] += 1
                     try:

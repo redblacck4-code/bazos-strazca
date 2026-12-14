@@ -263,13 +263,24 @@ def weekly_lines(sold_prices=None, esc=lambda s: s):
     days = sorted(db.get("dni", {}))
     if not days:
         return []
-    now, old = db["dni"][days[-1]], db["dni"][days[max(0, len(days) - 8)]]
-    out = ["", "🛒 <b>Heureka – nové kusy</b> (najnižšia cena v obchodoch · zmena za týždeň · bazár)"]
+    def med3(ds):                                     # medián 3 dní – jednodňový výkyv (vypredaná akcia, iný produkt) neskreslí
+        keys = {k for d in ds for k in db["dni"][d]}
+        out = {}
+        for k in keys:
+            v = sorted(db["dni"][d][k] for d in ds if k in db["dni"][d])
+            out[k] = v[len(v) // 2]
+        return out
+    i = max(0, len(days) - 8)
+    now, old = med3(days[-3:]), (med3(days[max(0, i - 1):i + 2]) if len(days) >= 8 else {})
+    out = ["", "🛒 <b>Heureka – nové kusy</b> (cena v obchodoch, medián 3 dní · zmena za týždeň · bazár)"]
     order = {m[0]: i for i, m in enumerate(MODELS)}
     keys = sorted(now, key=lambda k: (min((i for b, i in order.items() if k.startswith(b)), default=99),
                                       int(re.sub(r"\D", "", storage(k) or "0") or 0) * (1024 if "TB" in k else 1)))
     for key in keys:
         p, o = now[key], old.get(key)
+        bz0 = sold_prices.get(key) if sold_prices else None
+        if not bz0 and not (o and abs(p - o) / o >= 0.03):
+            continue                                  # skrátene: len modely s bazárovou cenou alebo zmenou ceny
         ch = f" {'🔻' if (p - o) / o <= -0.03 else '🔺' if (p - o) / o >= 0.03 else '='}{(p - o) / o * 100:+.0f} %" if o else ""
         bz = sold_prices.get(key) if sold_prices else None
         bzt = f" · bazár ~{bz} € ({bz / p * 100:.0f} % novej)" if bz else ""
