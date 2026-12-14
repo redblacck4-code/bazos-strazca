@@ -468,7 +468,7 @@ def fetch(url, quick=False):
     if time.time() < _blocked_until:
         return None
     for attempt in range(2):
-        time.sleep((0.3 + random.random() * 0.4) if quick else (1.2 + random.random()))
+        time.sleep(1.2 + random.random())         # rovnaká pauza pre všetko – kratšia viedla k blokovaniu (14.12.)
         try:
             r = _session().get(url, headers=UA, timeout=20)
         except requests.RequestException as e:
@@ -1724,7 +1724,7 @@ def main():
     print(f"{time.strftime('%d.%m. %H:%M')} Hotovo. Upozornení: {alerts}{' (prvý beh)' if first_run else ''}{fastn}{blocked}")
 
 
-FAST_SEC = int(os.getenv("FAST_SEC", "12"))     # rýchla kontrola najnovších (RSS mobil + pc) každých X s; 0 = vypnuté
+FAST_SEC = int(os.getenv("FAST_SEC", "0"))     # rýchla kontrola najnovších (RSS mobil + pc) každých X s; 0 = vypnuté
 _fthread = {"on": False}
 _fstate = {}                                     # videné inzeráty rýchlej kontroly (v pamäti, zlučuje sa s hlavným stavom)
 
