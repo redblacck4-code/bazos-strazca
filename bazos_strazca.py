@@ -1674,6 +1674,7 @@ def main():
         _fast["last"] = time.time()          # veľké kolo začína RSS (najnovšie inzeráty)
         try:
             alerts += process_rss(state, first_run)
+            rss_report()
         except Exception as e:
             print(f"[!] RSS: {e}", file=sys.stderr)
     for sec, query, off, depth in pages:
