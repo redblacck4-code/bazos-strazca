@@ -30,13 +30,15 @@ def get(url):
 
 ids = lambda html: {int(m) for m in re.findall(r"/inzerat/(\d+)/", html)}
 
-# podkategórie Apple a Samsung nájdi z hlavnej stránky Mobilov (podľa textu odkazu)
-home = get("https://mobil.bazos.sk/")
-sources = {"RSS": "https://www.bazos.sk/rss.php?rub=mo", "Mobily – zoznam": "https://mobil.bazos.sk/"}
-for name in ("Apple", "Samsung"):
-    m = re.search(r'href="(/[a-z0-9\-]+/)"[^>]*>\s*' + name + r"\s*<", home, re.I)
-    if m:
-        sources[f"Mobily > {name}"] = "https://mobil.bazos.sk" + m.group(1)
+# 1. test (14.12.): RSS sa obnovuje po dávkach (~8 min), hlavná stránka Mobilov je samé staré/topované.
+# 2. test: podkategórie a hľadanie (zoradené od najnovších)
+sources = {
+    "RSS": "https://www.bazos.sk/rss.php?rub=mo",
+    "Apple (podkat.)": "https://mobil.bazos.sk/iphone/",
+    "Samsung (podkat.)": "https://mobil.bazos.sk/samsung/",
+    "hľadanie iphone": "https://mobil.bazos.sk/?hledat=iphone&cenaod=50",
+    "hľadanie všetko": "https://mobil.bazos.sk/?hledat=&cenaod=50",
+}
 print("Zdroje:", ", ".join(f"{k} ({v})" for k, v in sources.items()))
 
 first = {k: {} for k in sources}          # zdroj -> {id: kedy prvý raz videný}
