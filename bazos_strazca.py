@@ -732,7 +732,11 @@ PRICES_FILE = Path(__file__).with_name("ceny.json")   # automaticky prepočítan
 _prices = {"mtime": None, "data": {}}
 TREND_URL = "https://raw.githubusercontent.com/redblacck4-code/bazos-statistiky/main/data/web.json"
 TREND_MIN = 0.85                 # najviac −15 %; zdraženie sa nepoužíva (opatrnosť pri nákupe)
-_trend = {"t": 0, "data": {}}
+_trend = {"t": 0, "data": {}, "mkt": {}}
+MKT_RATIO = float(os.getenv("MKT_RATIO", "2"))       # pomer ponuka/predaje aspoň 2× vyšší ako bežne na trhu = nasýtený model
+SLOW_DAYS = float(os.getenv("SLOW_DAYS", "10"))      # medián dní do predaja, od ktorého chceme vyšší zisk
+OLD_DAYS = float(os.getenv("OLD_DAYS", "3"))         # inzerát visí aspoň toľko dní -> predajca je ochotnejší zjednávať
+OLD_GAP = int(os.getenv("OLD_GAP", "130"))          # o koľko € môže chýbať do hranice pri starom zlacnenom inzeráte
 
 
 def trend(name):
@@ -742,6 +746,10 @@ def trend(name):
         try:
             d = requests.get(TREND_URL, timeout=20).json()
             _trend["data"] = {x["m"]: x["tr"] for x in d.get("modely", []) if x.get("tr")}
+            _trend["mkt"] = {x["m"]: (x.get("act") or 0, max(x.get("sold") or 0, x.get("n30") or 0), x.get("days"))
+                             for x in d.get("modely", [])}
+            rs = sorted(a / s for a, s, _ in _trend["mkt"].values() if a >= 8 and s >= 1)
+            _trend["med"] = rs[len(rs) // 2] if rs else None      # bežný pomer na Bazoši (~2,7: väčšina inzerátov visí dlho)
         except Exception:
             pass                     # bez siete ostane posledný známy trend
     best = None
@@ -750,6 +758,38 @@ def trend(name):
             best = m
     f = _trend["data"].get(best, 1.0) if best else 1.0
     return max(TREND_MIN, f) if f < 0.98 else 1.0
+
+
+def market_state(name):
+    """(v ponuke, predaných za 30 dní, medián dní do predaja) zo štatistík, alebo None."""
+    trend(name)                                       # obnoví dáta (raz za 3 h)
+    best = None
+    for m in _trend["mkt"]:
+        if (name == m or name.startswith(m + " ")) and (best is None or len(m) > len(best)):
+            best = m
+    return _trend["mkt"].get(best) if best else None
+
+
+def adjust_market(ev):
+    """Nasýtený trh: veľa kusov v ponuke oproti predajom -> predáš lacnejšie; pomalý predaj -> chceme vyšší zisk.
+    Upraví ev na mieste (hodnota, zisk, poznámky) a vráti príplatok k požadovanému zisku."""
+    st = market_state(ev["name"])
+    if not st:
+        return 0
+    act, sold, days = st
+    extra = 0
+    ratio = act / max(sold, 1)
+    med = _trend.get("med")
+    if med and act >= 8 and ratio >= MKT_RATIO * med:
+        f = 0.92 if ratio < 3 * med else 0.88
+        cut = round(ev["value"] * (1 - f))
+        ev["value"] -= cut
+        ev["profit"] -= round(cut * SELL_FACTOR)
+        ev["notes"].append(f"⚠️ {act} v ponuke, {sold} predaných/30 dní – predáš lacnejšie (−{cut} €)")
+    if days and days >= SLOW_DAYS and not SLOW_RE.search(ev["name"]):
+        extra = 30
+        ev["notes"].append(f"⚠️ predaj trvá ~{days:.0f} dní (chcem o 30 € vyšší zisk)")
+    return extra
 
 
 def market_prices():
@@ -1557,7 +1597,9 @@ def handle_items(items, state, depth, max_id, first_run):
             t0 = f"{it['title']} {it['snippet']}"
             headroom = 0 if mem_known(quick[0], t0) else (120 if quick[0].startswith("MacBook") else 40)
             qv = quick[1] + mem_adjust(quick[0], t0)[0] + headroom
-        gap = NEGOTIATE_GAP if quick and negotiable(prev, it["price"], f"{it['title']} {it['snippet']}") else 0
+        age = listing_age(it["id"])
+        old = bool(age and age > OLD_DAYS * 86400 and prev is not None and it["price"] < prev)   # dlho visí a zlacnil
+        gap = (OLD_GAP if old else NEGOTIATE_GAP) if quick and negotiable(prev, it["price"], f"{it['title']} {it['snippet']}") else 0
         if not quick or qv * SELL_FACTOR - it["price"] - travel < required_profit(qv, quick[0]) - gap:
             continue                      # ani bez opráv to nevychádza (pri zjednávaní s rezervou)
         if text is None:
@@ -1571,14 +1613,16 @@ def handle_items(items, state, depth, max_id, first_run):
             ev["profit"] -= travel
             if mode == "posta" and re.search(r"(iba|len|výhradne)\s+osobn|osobný\s+odber\s+(iba|len)", text, re.I):
                 ev["notes"].append("⚠️ iba osobný odber")
+        extra = adjust_market(ev) if ev else 0
         to_repair = bool(ev and ev.get("broken") and REPAIR_ON)
-        need = REPAIR_MIN_PROFIT if to_repair else (required_profit(ev["value"], ev["name"]) if ev else 0)
+        need = REPAIR_MIN_PROFIT if to_repair else (required_profit(ev["value"], ev["name"]) + extra if ev else 0)
         icon = "🔧" if to_repair else "💰"
         if ev and ev["profit"] < need:
             offer = negotiate_offer(it["price"], need - ev["profit"])
-            if not to_repair and offer and ev["profit"] >= need - NEGOTIATE_GAP and negotiable(prev, it["price"], text):
+            if not to_repair and offer and ev["profit"] >= need - (OLD_GAP if old else NEGOTIATE_GAP) and negotiable(prev, it["price"], text):
                 icon = "💬"
-                why = "už zlacnil" if prev is not None and it["price"] < prev else "píše, že sa dá dohodnúť"
+                why = (f"visí ~{age / 86400:.0f} dní a už zlacnil" if old else
+                       "už zlacnil" if prev is not None and it["price"] < prev else "píše, že sa dá dohodnúť")
                 ev["notes"].insert(0, f"⚠️ skús zjednať na {offer} € (predajca {why}) – potom zisk ~{need} €")
             else:
                 continue
@@ -1597,6 +1641,8 @@ def handle_items(items, state, depth, max_id, first_run):
             an = f"⏱ pridané pred {a} s" if a < 120 else (f"⏱ pridané pred {round(a / 60)} min" if a < 6 * 3600 else None)
         elif prev is None:
             an = age_note(it["id"])
+        elif age and age > 86400:
+            an = f"⏱ v ponuke ~{age / 86400:.0f} dní"
         if an:
             ev["notes"].append(an)
         key = f"{it['id']}:{it['price']}"
