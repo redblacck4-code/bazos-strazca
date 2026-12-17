@@ -1469,6 +1469,24 @@ def vinted_lang(t):
 
 
 _vstat = {"t": time.time(), "passes": 0, "items": 0, "new": 0, "fail": 0}
+_vhealth = {"empty": 0, "warned": False}
+VINTED_EMPTY_WARN = int(os.getenv("VINTED_EMPTY_WARN", "40"))   # ~10 min prázdnych prechodov = Vinted zmenil stránku
+
+
+def vinted_health(loaded, found):
+    """Stránky sa načítali, ale ani v jednom hľadaní nie je inzerát -> po ~10 min pošli varovanie (raz, kým sa to neopraví)."""
+    if not loaded:
+        return                                     # výpadok / blokovanie rieši backoff, to nie je zmena stránky
+    if found:
+        if _vhealth["warned"]:
+            send_telegram("✅ Vinted už zase funguje – bot nachádza inzeráty.", preview=False)
+        _vhealth.update(empty=0, warned=False)
+        return
+    _vhealth["empty"] += 1
+    if _vhealth["empty"] >= VINTED_EMPTY_WARN and not _vhealth["warned"]:
+        _vhealth["warned"] = True
+        send_telegram("⚠️ <b>Vinted</b>: stránka sa načítava, ale bot v nej už ~10 min nenachádza žiadne inzeráty "
+                      "(asi zmena stránky). Bazoš beží ďalej. Napíš Claudovi, treba upraviť kód.", preview=False)
 
 
 def process_vinted(state):
@@ -1482,8 +1500,12 @@ def process_vinted(state):
     n = min(VINTED_PER_PASS, len(rest))
     batch = prio + [rest[(_vinted_pos + i) % len(rest)] for i in range(n)] if rest else prio
     _vinted_pos = (_vinted_pos + n) % len(rest) if rest else 0
+    loaded = found = 0
     for q, max_price, *mn in batch:
         data = _vinted_search_html(q, max_price, mn[0] if mn else 0)
+        if data is not None:
+            loaded += 1
+            found += len(data.get("items", []))
         if data is None:
             _vstat["fail"] += 1
             if time.time() < _vinted_blocked_until:
@@ -1553,6 +1575,7 @@ def process_vinted(state):
                 if not send_telegram(compact_alert("🟢", ev["name"], price, ev["profit"], ev["value"], url,
                                                    "Vinted" + stars, short_notes(ev["notes"]), prev), preview=url):
                     forget(state, key, prev)
+    vinted_health(loaded, found)
     return min(len(cands), VINTED_MAX_ALERTS)
 
 
