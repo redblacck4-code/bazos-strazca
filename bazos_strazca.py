@@ -1347,9 +1347,13 @@ def _vinted_search_html(q, max_price, min_price=0):
     for n, h in enumerate(links):
         if h.group(2) in seen:
             continue
-        # názov a cena: kedysi v title odkazu, od 11/2026 v title vnútri odkazu (a v skrytom span)
+        # názov a cena: kedysi v title odkazu, od 11/2026 v title vnútri odkazu, od 12/2026 v skrytom span za odkazom
+        # a v alt obrázku pred odkazom – skús všetky miesta
         end = links[n + 1].start() if n + 1 < len(links) else h.end() + 4000
-        t = re.search(r'title="([^"]*€[^"]*)"', page[h.start():min(end, h.end() + 4000)])
+        after = page[h.start():min(end, h.end() + 4000)]
+        t = (re.search(r'title="([^"]*€[^"]*)"', after) or re.search(r'hidden="">([^<]*€[^<]*)</span>', after)
+             or list(re.finditer(r'alt="([^"]*€[^"]*)"', page[max(0, h.start() - 2500):h.start()]))[-1:] and
+             list(re.finditer(r'alt="([^"]*€[^"]*)"', page[max(0, h.start() - 2500):h.start()]))[-1])
         if not t:
             continue
         title_attr = _html.unescape(t.group(1))
@@ -1359,7 +1363,7 @@ def _vinted_search_html(q, max_price, min_price=0):
             continue
         seen.add(h.group(2))
         href = h.group(1) if h.group(1).startswith("http") else VINTED_BASE + h.group(1)
-        items.append({"id": h.group(2), "title": title_attr.split(", Značka")[0].split(", Stav")[0],
+        items.append({"id": h.group(2), "title": re.split(r",\s*(?:značka|stav|model|veľkosť)\s*:", title_attr, flags=re.I)[0],
                       "full": title_attr, "price": prices[0], "total_item_price": prices[-1], "url": href.split("?")[0]})
     return {"items": items}
 
@@ -1499,7 +1503,7 @@ def process_vinted(state):
                 continue
             title = x.get("title") or ""
             full = x.get("full", "")
-            model_attr = re.search(r"Model:\s*([^,]+)", full)
+            model_attr = re.search(r"Model:\s*([^,]+)", full, re.I)
             if model_attr and model_attr.group(1).lower() not in title.lower():
                 title = f"{title} {model_attr.group(1)}"
             quick = estimate(title, title)
@@ -1508,7 +1512,7 @@ def process_vinted(state):
             if not quick or VINTED_ACC.search(title) or neg_search(VINTED_BAD, title) or VINTED_BAD_STATE.search(full):
                 continue
             # telefóny majú na Vinted v atribútoch "Model: …" – kryty a príslušenstvo nie
-            if quick[0].startswith(("iPhone", "Galaxy", "Pixel", "Xiaomi")) and "Model:" not in full:
+            if quick[0].startswith(("iPhone", "Galaxy", "Pixel", "Xiaomi")) and "model:" not in full.lower():
                 continue
             total = price + VINTED_SHIP
             if price < 0.55 * quick[1] or total > VINTED_MAX_RATIO * quick[1]:
