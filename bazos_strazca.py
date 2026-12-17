@@ -285,7 +285,8 @@ TITLE_PHOTO = re.compile(
 DAMAGE = [
     (re.compile(r"(displej|obrazovk|lcd)[^.]{0,40}(?<!ne)(rozbit|prask|pukn|poškod|čiar|nefunk)|"
                 r"(?<!ne)(rozbit|prask|pukn)\w*[^.]{0,25}(displej|obrazovk)", re.I), 110, "displej"),
-    (re.compile(r"(zadn\w* skl|chrbt)[^.]{0,30}(?<!ne)(rozbit|prask|pukn)|(?<!ne)(rozbit|prask|pukn)\w*[^.]{0,25}zadn", re.I), 50, "zadné sklo"),
+    (re.compile(r"(zadn\w* skl|chrbt|zad[oe]?k\b|zadn[áa] (strana|časť|cast))[^.]{0,30}(?<!ne)(rozbit|prask|pukn)|"
+                r"(?<!ne)(rozbit|prask|pukn)\w*[^.]{0,25}(zadn|zad[oe]?k\b)", re.I), 50, "zadné sklo"),
     (re.compile(r"neorigin\w*\s+displej|menen\w* displej|vymenen\w* displej|neznám\w* diel", re.I), 40, "neoriginálny diel"),
     (re.compile(r"neorigin\w*\s+bat|menen\w*\s+bat|vymenen\w*\s+bat|nová\s+batéria\s+(nie\s+)?origin|dôležitá\s+správa|neoveren\w*\s+bat", re.I), 20, "neoriginálna batéria"),
 ]
