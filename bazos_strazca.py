@@ -1253,20 +1253,24 @@ VINTED_BASE = "https://www.vinted.sk"
 # (hľadanie, cena do, cena od) – široké hľadania: všetky iPhony naraz, cena od odfiltruje kryty a príslušenstvo,
 # takže každú minútu stačia 3 požiadavky a nový inzerát sa nájde hneď v najbližšom prechode
 # Na Vinted len telefóny, hodinky a konzoly; MacBooky iba od predajcov zo Slovenska (CZ/PL klávesnica sa tu nepredá)
-VINTED_QUERIES = [
+VINTED_QUERIES = [                 # 12/2026: na Vinted len iPhony, Samsungy a Apple Watch (menej požiadaviek = menšie riziko blokovania)
     ("iphone", 1200, 150),
-    ("macbook", 1500, 250),
     ("samsung galaxy", 1200, 150),
     ("apple watch", 700, 60),
-    ("garmin", 900, 80),
-    ("playstation 5", 450, 150),
-    ("ps5", 450, 150),             # veľa ľudí píše len "PS5" / "Ps 5"
-    ("ps 5", 450, 150),
-    ("xbox series x", 400, 120),
 ]
 VINTED_SK_ONLY = re.compile(r"macbook", re.I)      # tieto len zo Slovenska
 _vdet = {"country": None}
-_vinted_session = requests.Session()
+# Vinted (ochrana DataDome) spoznáva obyčajný Python podľa „odtlačku“ spojenia a blokuje ho (403).
+# curl_cffi sa pripája presne ako prehliadač Chrome – ak je nainštalované (pip install curl_cffi), použije sa.
+try:
+    from curl_cffi import requests as _cffi
+    _vinted_session = _cffi.Session(impersonate=os.getenv("VINTED_IMPERSONATE", "chrome"))
+    _VHDR = {}                      # hlavičky dodá curl_cffi rovnaké ako skutočný Chrome (vlastný User-Agent by nesedel)
+    VINTED_CLIENT = "curl_cffi (Chrome)"
+except Exception:
+    _vinted_session = requests.Session()
+    _VHDR = UA
+    VINTED_CLIENT = "requests (bez curl_cffi – Vinted môže blokovať)"
 _vb = {"n": 0}
 
 
@@ -1284,7 +1288,7 @@ def _vinted_cookie():
     """Získa anonymnú cookie (bez prihlásenia), ktorú Vinted vyžaduje pre API."""
     global _vinted_ready
     _vinted_session.cookies.clear()
-    r = _vinted_session.get(VINTED_BASE + "/", headers=UA, timeout=20)
+    r = _vinted_session.get(VINTED_BASE + "/", headers=_VHDR, timeout=20)
     _vinted_ready = r.status_code == 200
     return _vinted_ready
 
@@ -1297,7 +1301,7 @@ def _vinted_get(path):
         if not _vinted_ready and not _vinted_cookie():
             break
         time.sleep(2 + random.random() * 2)
-        r = _vinted_session.get(VINTED_BASE + path, headers={**UA, "Accept": "application/json"}, timeout=20)
+        r = _vinted_session.get(VINTED_BASE + path, headers={**_VHDR, "Accept": "application/json"}, timeout=20)
         if r.status_code == 200:
             try:
                 return r.json()
@@ -1332,7 +1336,7 @@ def _vinted_search_html(q, max_price, min_price=0):
     time.sleep(0.3 + random.random() * 0.4)
     url = (f"{VINTED_BASE}/catalog?search_text={requests.utils.quote(q)}&order=newest_first&price_to={max_price}"
            + (f"&price_from={min_price}" if min_price else ""))
-    r = _vinted_session.get(url, headers=UA, timeout=30)
+    r = _vinted_session.get(url, headers=_VHDR, timeout=30)
     if r.status_code in (403, 429, 503):
         _vinted_blocked_until = time.time() + _vinted_backoff()
         print(f"[!] Vinted HTTP {r.status_code}", file=sys.stderr)
@@ -1386,7 +1390,7 @@ def _vinted_detail(url):
     """(popis, počet recenzií predajcu alebo None) z detailu inzerátu – iba pre kandidátov."""
     try:
         time.sleep(0.4 + random.random() * 0.4)
-        t = _vinted_session.get(url, headers=UA, timeout=20).text
+        t = _vinted_session.get(url, headers=_VHDR, timeout=20).text
     except Exception:
         return "", None
     desc = ""
@@ -2156,6 +2160,7 @@ def start_vinted_thread():
         import threading
         threading.Thread(target=vinted_loop, daemon=True, name="vinted").start()
         _vthread["on"] = True
+        print(f"{time.strftime('%d.%m. %H:%M')} Vinted beží cez {VINTED_CLIENT}, každých {VINTED_SEC} s")
 
 
 def vinted_tick():
