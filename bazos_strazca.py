@@ -1253,10 +1253,11 @@ VINTED_BASE = "https://www.vinted.sk"
 # (hľadanie, cena do, cena od) – široké hľadania: všetky iPhony naraz, cena od odfiltruje kryty a príslušenstvo,
 # takže každú minútu stačia 3 požiadavky a nový inzerát sa nájde hneď v najbližšom prechode
 # Na Vinted len telefóny, hodinky a konzoly; MacBooky iba od predajcov zo Slovenska (CZ/PL klávesnica sa tu nepredá)
-VINTED_QUERIES = [                 # 12/2026: na Vinted len iPhony, Samsungy a Apple Watch (menej požiadaviek = menšie riziko blokovania)
+VINTED_QUERIES = [                 # 12/2026: na Vinted len iPhony, Samsungy, Apple Watch a MacBooky (menej požiadaviek = menšie riziko blokovania)
     ("iphone", 1200, 150),
     ("samsung galaxy", 1200, 150),
     ("apple watch", 700, 60),
+    ("macbook", 1500, 250),         # MacBooky len od predajcov zo Slovenska (VINTED_SK_ONLY)
 ]
 VINTED_SK_ONLY = re.compile(r"macbook", re.I)      # tieto len zo Slovenska
 _vdet = {"country": None}
