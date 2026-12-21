@@ -233,7 +233,10 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ceny_report.
     f.write(out + "\n")
 tok = (os.getenv("TELEGRAM_TOKEN") or "").strip("'\" ")
 chat = (os.getenv("TELEGRAM_CHAT_ID") or "").strip("'\" ")
-if tok and chat:
+# 12/2026: týždenný zoznam cien sa do Telegramu (Bazoš strážca) neposiela – prehľady chodia len zo Štatistík.
+# Ceny sa ďalej prepočítavajú pre bota aj stránku Flip ceny; výsledok je v ceny_report.txt.
+# Ak by si ho chcel zase dostávať: export CENY_TELEGRAM=1 v strazca.sh
+if tok and chat and os.getenv("CENY_TELEGRAM", "0") == "1":
     chunks, chunk = [], ""
     for line in out.split("\n"):
         if len(chunk) + len(line) > 3000:
@@ -255,3 +258,5 @@ if tok and chat:
             ok = False
             print(f"\n[!] Telegram: {e.__class__.__name__}")
     print("\nPoslané aj do Telegramu." if ok else "\nDo Telegramu sa to neposlalo – výsledok je v ceny_report.txt.")
+else:
+    print("\nDo Telegramu sa neposiela (CENY_TELEGRAM nie je 1) – výsledok je v ceny_report.txt.")

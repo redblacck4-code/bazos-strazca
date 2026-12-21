@@ -333,7 +333,7 @@ BUNDLE = re.compile(r"\+|konzol|\bs\s+hr|\ba\s+hr|\bplus\b", re.I)
 CONSOLE_SEARCHES = ["ps5", "playstation 5", "dualsense", "ovládač ps5", "xbox series x"]
 SKIP_MODELS = ("Nintendo", "Steam Deck")      # predávajú sa veľmi pomaly – nesledujeme
 # Ďalšie cielené hľadania: (sekcia Bazoša, dotaz)
-EXTRA_SEARCHES = [("mobil", "apple watch"), ("mobil", "garmin"), ("mobil", "galaxy s2"), ("pc", "macbook pro"), ("pc", "mac mini"), ("pc", "imac")]
+EXTRA_SEARCHES = [("mobil", "apple watch"), ("mobil", "garmin"), ("mobil", "galaxy s2"), ("pc", "macbook pro")]   # Mac mini / iMac vyradené (12/2026)
 DRONES_ON = os.getenv("DRONES_ON", "0") == "1"           # drony DJI vypnuté
 GARMIN_MIN_PROFIT = int(os.getenv("GARMIN_MIN_PROFIT", "100"))   # Garmin: hodinky sú lacnejšie – 100 € je reálna hranica
 WATCH_MIN_PROFIT = int(os.getenv("WATCH_MIN_PROFIT", "80"))       # Apple Watch: 80 €
@@ -642,7 +642,7 @@ def detail_text(url):
     return detail_page(url)[0]
 
 
-# Okresy, ktoré bot vynecháva: Komárno, Dunajská Streda, Rimavská Sobota, Lučenec, Veľký Krtíš, Rožňava, Senica
+# Okresy, ktoré bot vynecháva: Komárno, Dunajská Streda, Rimavská Sobota, Lučenec, Veľký Krtíš, Rožňava, Senica/Skalica (Záhorie)
 EXCLUDE_PSC = {
     "945", "946", "947",          # Komárno, Kolárovo, Hurbanovo
     "929", "930", "931",          # Dunajská Streda, Veľký Meder, Šamorín
@@ -650,7 +650,8 @@ EXCLUDE_PSC = {
     "984", "985", "986",          # Lučenec, Fiľakovo
     "990", "991", "992",          # Veľký Krtíš, Modrý Kameň, Dolná Strehová
     "048", "049",                 # Rožňava, Dobšiná
-    "905",                        # Senica
+    "905", "906",                 # Senica + dediny okolo (Sobotište, Jablonica, Brezová…)
+    "908", "909",                 # Šaštín, Kúty, Holíč, Gbely, Skalica (Záhorie – ďaleko)
 }
 
 
@@ -820,8 +821,8 @@ def estimate(title, text, raw=False):
         return None                                     # drony nesledujeme
     if r and r[0].startswith(SKIP_MODELS):
         return None                                     # Nintendo, Steam Deck – takmer sa nepredávajú
-    if r and not raw and (r[0].startswith(("Galaxy S23", "iPad")) or r[0] in ("Galaxy S24 FE", "Galaxy Z Flip 7 FE")):
-        return None                                     # S23, S24 FE, Flip 7 FE a iPady (aj klávesnice k nim) – nekupujem, neposielať
+    if r and not raw and (r[0].startswith(("Galaxy S23", "iPad", "Mac mini", "iMac")) or r[0] in ("Galaxy S24 FE", "Galaxy Z Flip 7 FE")):
+        return None                                     # S23, S24 FE, Flip 7 FE, iPady (aj klávesnice), Mac mini a iMac – nekupujem, neposielať
     if r and not raw:
         mp = market_prices().get(r[0])
         if mp:
@@ -1590,7 +1591,7 @@ SEARCH_ROTATION = [("mobil", f"iphone {n}", 80) for n in range(12, 19)] + [
     ("mobil", "iphone air", 200), ("mobil", "galaxy s23", 80), ("mobil", "galaxy s24", 80), ("mobil", "galaxy s25", 80),
     ("mobil", "galaxy s26", 80), ("mobil", "galaxy z fold", 150), ("mobil", "galaxy z flip", 80),
     ("mobil", "apple watch", 50), ("mobil", "garmin", 80),
-    ("pc", "macbook air", 150), ("pc", "macbook pro", 150), ("pc", "mac mini", 150), ("pc", "imac", 150),
+    ("pc", "macbook air", 150), ("pc", "macbook pro", 150),
     ("pc", "ps5", 120), ("pc", "playstation 5", 120), ("pc", "xbox series x", 120)]
 SEARCH_PER_CYCLE = int(os.getenv("SEARCH_PER_CYCLE", "4"))   # koľko hľadaní v jednom kole (~1 min) -> celé kolo ~6 min
 SEARCH_MAX_PAGES = 4                                         # hlbšie strany len keď sú na nich nové inzeráty
