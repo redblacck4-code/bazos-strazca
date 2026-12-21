@@ -7,6 +7,7 @@ Spúšťa sa raz (jeden prechod) – opakovanie rieši cron / GitHub Actions.
 Premenné prostredia:
   TELEGRAM_TOKEN    – token bota od @BotFather
   TELEGRAM_CHAT_ID  – tvoje chat ID (napr. cez @userinfobot)
+  TELEGRAM_TOKEN_ZJEDNAJ / TELEGRAM_CHAT_ID_ZJEDNAJ – samostatný bot na Vinted „🤝 zjednaj“ tipy
   MIN_PROFIT        – minimálny odhadovaný zisk na upozornenie (default 100 €)
 """
 import html as _html, json, os, random, re, subprocess, sys, time
@@ -1134,12 +1135,14 @@ def top_banner(name, price, value):
     return f"🔥🔥 <b>TOP PONUKA – {pct} % pod trhom{fast}</b>\nBer hneď, dohodni stretnutie ešte dnes!\n"
 
 
-def send_telegram(msg, preview=True, opravy=False):
+def send_telegram(msg, preview=True, opravy=False, kanal=None):
     """preview: True/False, alebo URL inzerátu -> pod správou sa zobrazí jeho fotka.
     opravy=True: pošle do samostatného bota na opravy (TELEGRAM_TOKEN_OPRAVY / TELEGRAM_CHAT_ID_OPRAVY).
     Vráti True, keď Telegram správu prijal. Pri chybe skúsi znova bez fotky a nakoniec ako obyčajný text."""
-    sfx = "_OPRAVY" if opravy else ""
+    sfx = "_OPRAVY" if opravy else (f"_{kanal}" if kanal else "")
     token, chat = os.getenv("TELEGRAM_TOKEN" + sfx), os.getenv("TELEGRAM_CHAT_ID" + sfx)
+    if kanal and not token:
+        token = os.getenv("TELEGRAM_TOKEN")             # vlastný kanál môže používať aj hlavného bota (skupina)
     if not token or not chat:
         print(msg + "\n---")
         return True
@@ -1437,6 +1440,40 @@ def vinted_need(value, name):
     return max(VINTED_MIN_PROFIT, required_profit(value, name))
 VINTED_MAX_ALERTS = int(os.getenv("VINTED_MAX_ALERTS", "3"))     # max. počet tipov z jedného prechodu
 VINTED_MAX_RATIO = 0.75        # cena s poštovným najviac 75 % bežnej ceny
+# --- 🤝 Zjednaj: inzeráty, kde zisk vyjde až po zľave (posiela sa do samostatného bota, aby sa to nemiešalo)
+NEGO_ON = bool(os.getenv("TELEGRAM_CHAT_ID_ZJEDNAJ"))
+NEGO_PCT = float(os.getenv("VINTED_NEGO_PCT", "15")) / 100        # najviac koľko % zľavy rátame
+NEGO_FIRST = float(os.getenv("VINTED_NEGO_FIRST", "20")) / 100    # prvá ponuka – o koľko % menej
+NEGO_MIN_PRICE = int(os.getenv("VINTED_NEGO_MIN", "250"))        # lacnejšie kusy sa zjednávať neoplatí
+VINTED_FEE_PCT, VINTED_FEE_FIX = 0.05, 0.70                      # ochrana kupujúceho: 5 % + 0,70 €
+
+
+def nego_ok(name, price):
+    return NEGO_ON and name.startswith(("iPhone", "Galaxy")) and price >= NEGO_MIN_PRICE
+
+
+def vinted_base(total_with_fee):
+    """Cena s ochranou -> cena, ktorú zadávaš v ponuke (bez poplatku Vinted)."""
+    return (total_with_fee - VINTED_FEE_FIX) / (1 + VINTED_FEE_PCT)
+
+
+def nego_alert(name, price, req, profit_full, need, value, url, where, notes=""):
+    """price = cena s ochranou, req = o koľko € (s ochranou) musí cena klesnúť, aby bol zisk aspoň need."""
+    base = vinted_base(price)
+    max_offer = int(vinted_base(price - req) // 5 * 5)                    # nad túto ponuku nejdi
+    first = int(min(max_offer, base * (1 - NEGO_FIRST)) // 5 * 5)
+    def prof(offer):
+        return round(profit_full + price - (offer * (1 + VINTED_FEE_PCT) + VINTED_FEE_FIX))
+    sell = round(value * SELL_FACTOR / 5) * 5
+    lines = [f"🤝 <b>{esc(name)}</b>", f"📍 {esc(where)}",
+             f"🔗 <a href=\"{url}\">Otvoriť inzerát</a>", "",
+             f"💶 Cena:        <b>{base:.0f} €</b>  (treba zjednať −{round((1 - max_offer / base) * 100)} %)",
+             f"💬 Ponúkni:    <b>{first} €</b>  → zisk +{prof(first)} €",
+             f"🛑 Najviac:     <b>{max_offer} €</b>  → zisk +{prof(max_offer)} €",
+             f"🏷 Predám:     ~{sell} €"]
+    if notes:
+        lines.append(f"⚠️ {esc(notes.replace('⚠️ ', ''))}")
+    return "\n".join(lines)
 VINTED_BAD = re.compile(
     r"uszkodz|na\s+części|na\s+czesci|pękni|pekni|pęknię|rozbit|zbit|nie\s+działa|nie\s+dziala|zablokow|blokad|"
     r"icloud\s*(lock|blok|zablok)|simlock|poškoden|poskoden|prasknut|nefunk|na\s+diely|na\s+díly|"
@@ -1506,7 +1543,7 @@ def process_vinted(state):
     n = min(VINTED_PER_PASS, len(rest))
     batch = prio + [rest[(_vinted_pos + i) % len(rest)] for i in range(n)] if rest else prio
     _vinted_pos = (_vinted_pos + n) % len(rest) if rest else 0
-    loaded = found = 0
+    loaded = found = nego_sent = 0
     for q, max_price, *mn in batch:
         data = _vinted_search_html(q, max_price, mn[0] if mn else 0)
         if data is not None:
@@ -1543,10 +1580,12 @@ def process_vinted(state):
             if quick[0].startswith(("iPhone", "Galaxy", "Pixel", "Xiaomi")) and "model:" not in full.lower():
                 continue
             total = price + VINTED_SHIP
-            if price < 0.55 * quick[1] or total > VINTED_MAX_RATIO * quick[1]:
+            if price < 0.55 * quick[1]:
                 continue
-            if quick[1] * SELL_FACTOR - total < vinted_need(quick[1], quick[0]):
-                continue
+            req_q = max(vinted_need(quick[1], quick[0]) - (quick[1] * SELL_FACTOR - total),
+                        total - VINTED_MAX_RATIO * quick[1], 0)
+            if req_q > 0 and not (nego_ok(quick[0], price) and req_q <= NEGO_PCT * price):
+                continue                       # ani po zľave 15 % by to nevyšlo
             url = x.get("url") or f"{VINTED_BASE}/items/{x.get('id')}"
             desc, reviews = _vinted_detail(url)
             if reviews is not None and reviews < VINTED_MIN_REVIEWS:
@@ -1566,9 +1605,26 @@ def process_vinted(state):
             if too_cheap_console(quick[0], quick[1], total, text) or is_accessory_or_bundle(quick[0], title, total, quick[1]):
                 continue
             ev = evaluate(item, text, repair_ok=False)
-            if not ev or ev["profit"] < vinted_need(ev["value"], ev["name"]) or any("GB neuvedené" in n for n in ev["notes"]):
+            if not ev or any("GB neuvedené" in n for n in ev["notes"]):
                 continue
             if any(k in n for n in ev["notes"] for k in ("displej", "zadné sklo", "neoriginálny")):
+                continue
+            need = vinted_need(ev["value"], ev["name"])
+            req = max(need - ev["profit"], total - VINTED_MAX_RATIO * quick[1], 0)
+            if req > 0:
+                if not (nego_ok(ev["name"], price) and req <= NEGO_PCT * price):
+                    continue
+                if nego_sent < VINTED_MAX_ALERTS:
+                    nn = [n for n in ev["notes"] if not n.startswith("cena s ochranou")]
+                    if reviews is None:
+                        nn.append("⚠️ počet recenzií sa nezistil – pozri profil")
+                    if not desc:
+                        nn.append("⚠️ popis sa nenačítal – prečítaj ho pred kúpou")
+                    nego_sent += 1
+                    if not send_telegram(nego_alert(ev["name"], price, req, ev["profit"], need, ev["value"], url,
+                                                    "Vinted" + (f" · ⭐{reviews}" if reviews is not None else ""),
+                                                    short_notes(nn)), preview=url, kanal="ZJEDNAJ"):
+                        forget(state, key, prev)
                 continue
             ev["notes"].insert(0, f"cena s ochranou {price:.0f} € + poštovné ~{VINTED_SHIP} €")
             if not desc:
@@ -2163,6 +2219,8 @@ def start_vinted_thread():
         threading.Thread(target=vinted_loop, daemon=True, name="vinted").start()
         _vthread["on"] = True
         print(f"{time.strftime('%d.%m. %H:%M')} Vinted beží cez {VINTED_CLIENT}, každých {VINTED_SEC} s")
+        print(f"{time.strftime('%d.%m. %H:%M')} 🤝 Zjednaj tipy: " + (f"zapnuté (do −{NEGO_PCT * 100:.0f} %, od {NEGO_MIN_PRICE} €)"
+              if NEGO_ON else "vypnuté (chýba TELEGRAM_CHAT_ID_ZJEDNAJ)"))
 
 
 def vinted_tick():
