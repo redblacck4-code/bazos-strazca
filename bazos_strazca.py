@@ -1226,19 +1226,31 @@ def short_notes(notes):
     return "; ".join(keep)
 
 
-def compact_alert(icon, name, price, profit, value, url, where, notes="", prev=None, item_id=None, sell=None):
-    """Notifikácia: názov, mesto, cena, predajná cena, zisk, číslo inzerátu (ťuknutím sa skopíruje)."""
+_STORAGE_RX = re.compile(r"\b(1|2)\s?TB\b|\b(64|128|256|512)\s?GB\b", re.I)
+
+
+def headline(name, title=""):
+    """'Galaxy S25' + pamäť z inzerátu -> 'Galaxy S25 · 256 GB' (ak je pamäť uvedená a nie je už v názve)."""
+    m = _STORAGE_RX.search(title or "")
+    if not m or re.search(r"\d\s?(GB|TB)", name, re.I):
+        return name
+    st = f"{m.group(1)} TB" if m.group(1) else f"{m.group(2)} GB"
+    return f"{name} · {st}"
+
+
+def compact_alert(icon, name, price, profit, value, url, where, notes="", prev=None, item_id=None, sell=None, title=""):
+    """Notifikácia (12/2026 krátke riadky): názov, miesto + odkaz, cena, zisk, predaj, poznámky, číslo inzerátu."""
     top = value and price <= (1 - TOP_PCT) * value
     if top:
         icon = "🔥"
     sell = sell if sell is not None else round(value * SELL_FACTOR / 5) * 5
     drop = f"  <i>(zlacnené z {prev:.0f})</i>" if prev else ""
     pct = f"  (−{round((1 - price / value) * 100)} %)" if top else ""
-    lines = [f"{icon} <b>{esc(name)}</b>", f"📍 {esc(where)}",
-             f"🔗 <a href=\"{url}\">Otvoriť inzerát</a>", "",
-             f"💶 Cena:     <b>{price:.0f} €</b>{drop}",
-             f"🏷 Predám:  ~{sell} €",
-             f"✅ Zisk:    <b>+{profit} €</b>{pct}"]
+    lines = [f"{icon} <b>{esc(headline(name, title))}</b>",
+             f"📍 {esc(where)} · <a href=\"{url}\">Otvoriť inzerát</a>", "",
+             f"💶 Cena      <b>{price:.0f} €</b>{drop}",
+             f"✅ Zisk      <b>+{profit} €</b>{pct}",
+             f"🏷 Predáš   ~{sell} €"]
     if notes:
         lines.append(f"⚠️ {esc(notes.replace('⚠️ ', ''))}")
     if item_id:
@@ -1253,6 +1265,7 @@ def compact_alert(icon, name, price, profit, value, url, where, notes="", prev=N
 VINTED_ON = os.getenv("VINTED_ON", "1") == "1"
 VINTED_EVERY = int(os.getenv("VINTED_EVERY", "15"))   # každý N-tý beh (pri intervale 120 s = ~30 min)
 VINTED_SHIP = int(os.getenv("VINTED_SHIP", "8"))      # poštovné odhadom (SK/CZ/PL) €
+VINTED_VERIFY = int(os.getenv("VINTED_VERIFY", "5"))  # overenie elektroniky na Vinted €
 VINTED_BASE = "https://www.vinted.sk"
 # (hľadanie, cena do, cena od) – široké hľadania: všetky iPhony naraz, cena od odfiltruje kryty a príslušenstvo,
 # takže každú minútu stačia 3 požiadavky a nový inzerát sa nájde hneď v najbližšom prechode
@@ -1457,23 +1470,24 @@ def vinted_base(total_with_fee):
     return (total_with_fee - VINTED_FEE_FIX) / (1 + VINTED_FEE_PCT)
 
 
-def nego_alert(name, price, req, profit_full, need, value, url, where, notes=""):
+def nego_alert(name, price, req, profit_full, need, value, url, where, notes="", title=""):
     """price = cena s ochranou, req = o koľko € (s ochranou) musí cena klesnúť, aby bol zisk aspoň need."""
     base = vinted_base(price)
     max_offer = int(vinted_base(price - req) // 5 * 5)                    # nad túto ponuku nejdi
     first = int(min(max_offer, base * (1 - NEGO_FIRST)) // 5 * 5)
     def paid(offer):
-        return round(offer * (1 + VINTED_FEE_PCT) + VINTED_FEE_FIX)
+        return round(offer * (1 + VINTED_FEE_PCT) + VINTED_FEE_FIX + VINTED_SHIP + VINTED_VERIFY)
     def prof(offer):
         return round(profit_full + price - (offer * (1 + VINTED_FEE_PCT) + VINTED_FEE_FIX))
     sell = round(value * SELL_FACTOR / 5) * 5
-    lines = [f"🤝 <b>{esc(name)}</b>", f"📍 {esc(where)}",
-             f"🔗 <a href=\"{url}\">Otvoriť inzerát</a>", "",
-             f"💶 Cena:        <b>{price:.0f} €</b> s poplatkom  (treba zjednať −{round((1 - max_offer / base) * 100)} %)",
-             f"💬 Ponúkni:    <b>{first} €</b> → zaplatíš {paid(first)} € · zisk +{prof(first)} €",
-             f"🛑 Najviac:     <b>{max_offer} €</b> → zaplatíš {paid(max_offer)} € · zisk +{prof(max_offer)} €",
-             "<i>(ponuku zadávaš bez poplatku, Vinted ho pripočíta)</i>",
-             f"🏷 Predám:     ~{sell} €"]
+    lines = [f"🤝 <b>{esc(headline(name, title))}</b>",
+             f"📍 {esc(where)} · <a href=\"{url}\">Otvoriť inzerát</a>", "",
+             f"💶 Cena      <b>{base:.0f} €</b>",
+             f"💬 Ponúkni   <b>{first} €</b>   (+{prof(first)} €)",
+             f"🛑 Max       <b>{max_offer} €</b>   (+{prof(max_offer)} €)",
+             f"🏷 Predáš   ~{sell} €", "",
+             f"<i>zjednať −{round((1 - max_offer / base) * 100)} % · ceny bez poplatku · "
+             f"zaplatíš {paid(first)} / {paid(max_offer)} € (s poplatkom, poštou a overením)</i>"]
     if notes:
         lines.append(f"⚠️ {esc(notes.replace('⚠️ ', ''))}")
     return "\n".join(lines)
@@ -1582,7 +1596,7 @@ def process_vinted(state):
             # telefóny majú na Vinted v atribútoch "Model: …" – kryty a príslušenstvo nie
             if quick[0].startswith(("iPhone", "Galaxy", "Pixel", "Xiaomi")) and "model:" not in full.lower():
                 continue
-            total = price + VINTED_SHIP
+            total = price + VINTED_SHIP + VINTED_VERIFY      # cena s ochranou + poštovné + overenie elektroniky
             if price < 0.55 * quick[1]:
                 continue
             req_q = max(vinted_need(quick[1], quick[0]) - (quick[1] * SELL_FACTOR - total),
@@ -1626,10 +1640,10 @@ def process_vinted(state):
                     nego_sent += 1
                     if not send_telegram(nego_alert(ev["name"], price, req, ev["profit"], need, ev["value"], url,
                                                     "Vinted" + (f" · ⭐{reviews}" if reviews is not None else ""),
-                                                    short_notes(nn)), preview=url, kanal="ZJEDNAJ"):
+                                                    short_notes(nn), title=title), preview=url, kanal="ZJEDNAJ"):
                         forget(state, key, prev)
                 continue
-            ev["notes"].insert(0, f"cena s ochranou {price:.0f} € + poštovné ~{VINTED_SHIP} €")
+            ev["notes"].insert(0, f"cena s ochranou {price:.0f} € + poštovné ~{VINTED_SHIP} € + overenie {VINTED_VERIFY} €")
             if not desc:
                 ev["notes"].append("⚠️ popis sa nenačítal – prečítaj ho pred kúpou")
             ev["notes"].append(f"⭐ predajca: {reviews} recenzií" if reviews is not None
@@ -1638,7 +1652,7 @@ def process_vinted(state):
             if len(cands) <= VINTED_MAX_ALERTS:          # posli HNEĎ, nečakaj na ostatné hľadania
                 stars = f" · ⭐{reviews}" if reviews is not None else ""
                 if not send_telegram(compact_alert("🟢", ev["name"], price, ev["profit"], ev["value"], url,
-                                                   "Vinted" + stars, short_notes(ev["notes"]), prev), preview=url):
+                                                   "Vinted" + stars, short_notes(ev["notes"]), prev, title=title), preview=url):
                     forget(state, key, prev)
     vinted_health(loaded, found)
     return min(len(cands), VINTED_MAX_ALERTS)
@@ -1748,7 +1762,8 @@ def handle_items(items, state, depth, max_id, first_run):
                 for k in sorted(_alerted, key=_alerted.get)[:1000]:
                     _alerted.pop(k, None)
         if send_telegram(compact_alert(icon, ev["name"], it["price"], ev["profit"], ev["value"],
-                                       it["url"], short_loc(it["loc"]) + tag, short_notes(ev["notes"]), prev, it["id"]),
+                                       it["url"], short_loc(it["loc"]) + tag, short_notes(ev["notes"]), prev, it["id"],
+                                       title=it.get("title", "")),
                          preview=it["url"], opravy=to_repair):
             alerts += 1
             if not bad:
