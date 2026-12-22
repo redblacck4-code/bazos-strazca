@@ -1462,14 +1462,17 @@ def nego_alert(name, price, req, profit_full, need, value, url, where, notes="")
     base = vinted_base(price)
     max_offer = int(vinted_base(price - req) // 5 * 5)                    # nad túto ponuku nejdi
     first = int(min(max_offer, base * (1 - NEGO_FIRST)) // 5 * 5)
+    def paid(offer):
+        return round(offer * (1 + VINTED_FEE_PCT) + VINTED_FEE_FIX)
     def prof(offer):
         return round(profit_full + price - (offer * (1 + VINTED_FEE_PCT) + VINTED_FEE_FIX))
     sell = round(value * SELL_FACTOR / 5) * 5
     lines = [f"🤝 <b>{esc(name)}</b>", f"📍 {esc(where)}",
              f"🔗 <a href=\"{url}\">Otvoriť inzerát</a>", "",
-             f"💶 Cena:        <b>{base:.0f} €</b>  (treba zjednať −{round((1 - max_offer / base) * 100)} %)",
-             f"💬 Ponúkni:    <b>{first} €</b>  → zisk +{prof(first)} €",
-             f"🛑 Najviac:     <b>{max_offer} €</b>  → zisk +{prof(max_offer)} €",
+             f"💶 Cena:        <b>{price:.0f} €</b> s poplatkom  (treba zjednať −{round((1 - max_offer / base) * 100)} %)",
+             f"💬 Ponúkni:    <b>{first} €</b> → zaplatíš {paid(first)} € · zisk +{prof(first)} €",
+             f"🛑 Najviac:     <b>{max_offer} €</b> → zaplatíš {paid(max_offer)} € · zisk +{prof(max_offer)} €",
+             "<i>(ponuku zadávaš bez poplatku, Vinted ho pripočíta)</i>",
              f"🏷 Predám:     ~{sell} €"]
     if notes:
         lines.append(f"⚠️ {esc(notes.replace('⚠️ ', ''))}")
