@@ -1531,6 +1531,30 @@ def vinted_lang(t):
 _vstat = {"t": time.time(), "passes": 0, "items": 0, "new": 0, "fail": 0}
 _vhealth = {"empty": 0, "warned": False}
 VINTED_EMPTY_WARN = int(os.getenv("VINTED_EMPTY_WARN", "40"))   # ~10 min prázdnych prechodov = Vinted zmenil stránku
+VINTED_EMPTY_RESET = int(os.getenv("VINTED_EMPTY_RESET", "3"))  # po N prázdnych prechodoch obnov spojenie (nové cookies)
+_vreset = {"last": 0.0, "n": 0}
+
+
+def _vinted_reset():
+    """12/2026: dlho bežiaci bot občas dostáva od Vinted prázdne stránky (pokazené cookies) – reštart to vyriešil.
+    Vytvorí nové spojenie, ako po reštarte bota. Najviac raz za 10 min."""
+    global _vinted_session, _vinted_ready
+    if time.time() - _vreset["last"] < 600:
+        return False
+    _vreset["last"] = time.time()
+    _vreset["n"] += 1
+    try:
+        _vinted_session.close()
+    except Exception:
+        pass
+    try:
+        from curl_cffi import requests as _cf
+        _vinted_session = _cf.Session(impersonate=os.getenv("VINTED_IMPERSONATE", "chrome"))
+    except Exception:
+        _vinted_session = requests.Session()
+    _vinted_ready = False
+    print(f"{time.strftime('%d.%m. %H:%M')} [!] Vinted: prázdne stránky – obnovujem spojenie (nové cookies)", file=sys.stderr)
+    return True
 
 
 def vinted_health(loaded, found):
@@ -1540,13 +1564,17 @@ def vinted_health(loaded, found):
     if found:
         if _vhealth["warned"]:
             send_telegram("✅ Vinted už zase funguje – bot nachádza inzeráty.", preview=False)
+        if _vhealth["empty"] >= VINTED_EMPTY_RESET:
+            print(f"{time.strftime('%d.%m. %H:%M')} Vinted: po obnovení spojenia zase nachádza inzeráty", file=sys.stderr)
         _vhealth.update(empty=0, warned=False)
         return
     _vhealth["empty"] += 1
+    if _vhealth["empty"] % VINTED_EMPTY_RESET == 0:
+        _vinted_reset()                            # najčastejšia príčina: pokazené spojenie, nie zmena stránky
     if _vhealth["empty"] >= VINTED_EMPTY_WARN and not _vhealth["warned"]:
         _vhealth["warned"] = True
         send_telegram("⚠️ <b>Vinted</b>: stránka sa načítava, ale bot v nej už ~10 min nenachádza žiadne inzeráty "
-                      "(asi zmena stránky). Bazoš beží ďalej. Napíš Claudovi, treba upraviť kód.", preview=False)
+                      "ani po obnovení spojenia (asi zmena stránky). Bazoš beží ďalej. Skús reštart bota, inak napíš Claudovi.", preview=False)
 
 
 def process_vinted(state):
