@@ -847,6 +847,13 @@ BRAND_HINT = re.compile(r"iphone|macbook|galaxy|samsung|playstation|ps\s?5|xbox|
                         r"garmin|apple\s*watch|airpods|ipad|\bdji\b|mac\s*mini|imac", re.I)
 
 
+# nadpis jasne pomenúva model, ktorý nesledujeme (Galaxy A37, Tab, iPhone 11…) – popis ("výmena za S25 Ultra") vtedy nečítame
+UNTRACKED_TITLE = re.compile(
+    r"\b(?:galaxy|samsung)\b.{0,20}?\b(?:[amfj]\d{1,3}s?|tab|note\s?\d*|xcover|watch\s?\d*|buds\d*|s2[0-2])\b"
+    r"|\bgalaxy\s*z?\s*(?:fold|flip)\s*[1-4]\b"
+    r"|\biph?one\s*(?:[4-9]|1[01]|se|x[rs]?)\b", re.I)
+
+
 def normalize(s):
     for rx, rep in _NORM:
         s = rx.sub(rep, s)
@@ -862,8 +869,16 @@ def _estimate_raw(title, text):
     c = console_estimate(title)
     if c:
         return c[0], c[1], notes
+    tl = title.lower()
+    if UNTRACKED_TITLE.search(tl) and not MODEL_RE.search(tl) and not any(re.search(rx, tl, re.I) for rx, _, _ in OTHER):
+        return None                        # nadpis = nesledovaný model; výmena/porovnanie v popise sa neráta
     t = f"{title} {text}".lower()
-    m = MODEL_RE.search(title.lower()) or MODEL_RE.search(t)   # model z nadpisu má prednosť pred popisom
+    m = MODEL_RE.search(tl)                          # model z nadpisu má prednosť pred popisom
+    if not m:
+        for rx, name, value in OTHER:                # Samsung/Mac/hodinky v nadpise prebijú iPhone v popise
+            if re.search(rx, tl, re.I):
+                return name, value, notes
+        m = MODEL_RE.search(t)
     if not m and "iphone" in t:
         m = _IPH_FALLBACK.search(t)                # "Predám iPhone … Model: 15 Pro"
     if m:
