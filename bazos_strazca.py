@@ -588,7 +588,8 @@ def detail_page(url):
 # ---- podvodníci: ručne blokovaní (telefón / časť odkazu na profil) + automaticky podľa zlých hodnotení
 _seller = {}                                   # url inzerátu -> (odkaz na hodnotenia predajcu, telefón)
 BLOCK_FILE = Path(__file__).with_name("blokovani.txt")   # jeden telefón alebo kus odkazu na riadok
-BLOCK_DEFAULT = {"0944809753"}                 # „Peter“, Bratislava – 2× hodnotený ako podvodník (12/2026)
+BLOCK_DEFAULT = {"0944809753",                 # „Peter“, Bratislava – 2× hodnotený ako podvodník (12/2026)
+                 "0940134875"}                 # „Ive“, Bratislava – falošné PS5, pýta zálohu (12/2026)
 BAD_RATING = re.compile(r"podvod|scam|neposlal|nepošle|neposle|nekupujte|z[aá]loh\w*\s+(dopredu|vopred)|pozor\s+na|"
                         r"nedoru[cč]|okradn|zlodej", re.I)
 _rating_cache = {}
@@ -603,14 +604,32 @@ def blocked_list():
     return BLOCK_DEFAULT | extra
 
 
+def _seller_ids(link):
+    """Stále ID predajcu z odkazu na hodnotenia (idmail=…, idphone=…) – rovnaké pre všetky jeho inzeráty."""
+    return re.findall(r"id(?:mail|phone)=\d+", link or "")
+
+
+def block_remember(phone, link, why):
+    """Automaticky zablokovaného predajcu zapíše do blokovani.txt – platí aj po reštarte a pre jeho ďalšie inzeráty."""
+    new = [x for x in ([phone] if phone else []) + _seller_ids(link) if x not in blocked_list()]
+    if not new:
+        return
+    try:
+        with BLOCK_FILE.open("a", encoding="utf-8") as f:
+            f.write(f"# {time.strftime('%d.%m.%Y')} auto: {why}\n" + "".join(x + "\n" for x in new))
+    except OSError:
+        pass
+
+
 def seller_bad(url, fetch_ok=True):
     """(\"block\", dôvod) = neposielať · (\"warn\", dôvod) = poslať s varovaním · None = v poriadku.
     fetch_ok=False: len blokovaní a už známe hodnotenia (bez sťahovania – upozornenie nečaká)."""
     if url not in _seller:
         detail_page(url)
     link, phone = _seller.get(url, ("", ""))
+    ids = _seller_ids(link)
     for b in blocked_list():
-        if (phone and b == phone) or (link and b in link):
+        if (phone and b == phone) or (link and b in link) or b in ids:
             return "block", f"blokovaný predajca {b}"
     if not link:
         return None
@@ -635,6 +654,7 @@ def seller_bad(url, fetch_ok=True):
     if nbad * 2 > total:                                       # väčšina hodnotení je zlá = podvodník
         if phone:
             BLOCK_DEFAULT.add(phone)
+        block_remember(phone, link, f"zlé hodnotenia {nbad} z {total}")
         return "block", f"zlé hodnotenia {nbad} z {total} („{word}“)"
     return "warn", f"⚠️ predajca má zlé hodnotenie {nbad} z {total} („{word}“) – pozri profil"
 
