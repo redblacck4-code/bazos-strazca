@@ -573,7 +573,8 @@ def detail_page(url):
             town = re.sub(r"[\d:]+", " ", m.group(1)[psc.end():psc.end() + 40]).split("  ")[0].strip()
             town = re.split(r"\s(Videlo|Vidělo|Meno|Cena|Pridané)\b", town)[0].strip() or "?"
             loc = f"{town} {psc.group(1)} {psc.group(2)}"
-    link = next((a["href"] for a in soup.select("a[href]") if "hodnot" in a["href"]), "")
+    link = next((a["href"] for a in soup.select("a[href]")
+                 if "hodnot" in a["href"].lower() or "hodnoten" in a.get_text(" ", strip=True).lower()), "")
     if link and not link.startswith("http"):
         link = "https://www.bazos.sk" + ("" if link.startswith("/") else "/") + link
     ph = re.search(r"Telef[oó]n:?\s*(\+?421\s?|0)(\d{3})\s?(\d{3})\s?(\d{3})", full)
@@ -593,6 +594,7 @@ BLOCK_DEFAULT = {"0944809753",                 # „Peter“, Bratislava – 2×
 BAD_RATING = re.compile(r"podvod|scam|neposlal|nepošle|neposle|nekupujte|z[aá]loh\w*\s+(dopredu|vopred)|pozor\s+na|"
                         r"nedoru[cč]|okradn|zlodej", re.I)
 _rating_cache = {}
+RATING_TTL = 2 * 3600          # podvodníci dostanú zlé hodnotenia za pár hodín – nepamätať si „čistého“ predajcu dlho
 
 
 def blocked_list():
@@ -632,13 +634,18 @@ def seller_bad(url, fetch_ok=True):
         if (phone and b == phone) or (link and b in link) or b in ids:
             return "block", f"blokovaný predajca {b}"
     if not link:
+        print(f"{time.strftime('%d.%m. %H:%M')} [!] hodnotenia: odkaz na profil sa nenašiel ({url[-40:]})", file=sys.stderr)
         return None
     c = _rating_cache.get(link)
-    if (not c or time.time() - c[0] > 12 * 3600) and not fetch_ok:
+    fresh = c and time.time() - c[0] < RATING_TTL
+    if not fresh and not fetch_ok:
         return None
-    if not c or time.time() - c[0] > 12 * 3600:
+    if not fresh:
         html = fetch(link, quick=True)
-        txt = BeautifulSoup(html, "html.parser").get_text(" ", strip=True) if html else ""
+        if not html:                                           # nestiahlo sa – nepamätať si ako „čistý“, skúsi sa znova
+            print(f"{time.strftime('%d.%m. %H:%M')} [!] hodnotenia sa nestiahli: {link[-60:]}", file=sys.stderr)
+            return None
+        txt = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
         parts = re.split(r"Hodnotenie od:", txt)[:-1]          # každá časť končí textom jedného hodnotenia
         hits = [BAD_RATING.search(p[-400:]) for p in parts]
         bad = [m.group(0) for m in hits if m]
@@ -1799,7 +1806,7 @@ def handle_items(items, state, depth, max_id, first_run):
                 continue
         if not ev:
             continue
-        bad = seller_bad(it["url"], fetch_ok=False)      # hodnotenia sa overia až po odoslaní (šetrí ~1 s)
+        bad = seller_bad(it["url"])                       # hodnotenia predajcu PRED odoslaním (+~1–2 s) – podvodník nepríde vôbec
         if bad and bad[0] == "block":
             print(f"{time.strftime('%d.%m. %H:%M')} preskočené {it['id']}: {bad[1]}")
             continue
