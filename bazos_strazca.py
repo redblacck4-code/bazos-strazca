@@ -573,10 +573,15 @@ def detail_page(url):
             town = re.sub(r"[\d:]+", " ", m.group(1)[psc.end():psc.end() + 40]).split("  ")[0].strip()
             town = re.split(r"\s(Videlo|Vidělo|Meno|Cena|Pridané)\b", town)[0].strip() or "?"
             loc = f"{town} {psc.group(1)} {psc.group(2)}"
-    link = next((a["href"] for a in soup.select("a[href]")
-                 if "hodnot" in a["href"].lower() or "hodnoten" in a.get_text(" ", strip=True).lower()), "")
-    if link and not link.startswith("http"):
-        link = "https://www.bazos.sk" + ("" if link.startswith("/") else "/") + link
+    # Bazoš nemá na profil obyčajný odkaz: <span onclick="odeslatakci('rating','20369255','21147828','Diana')">
+    oc = re.search(r"odeslatakci\(\s*'rating'\s*,\s*'(\d+)'\s*,\s*'(\d+)'\s*,\s*'([^']*)'", html)
+    link = (f"https://www.bazos.sk/hodnotenie.php?idmail={oc.group(1)}&idphone={oc.group(2)}"
+            f"&jmeno={requests.utils.quote(oc.group(3))}") if oc else ""
+    if oc:
+        form = soup.find("input", attrs={"name": "postv1"})
+        form = form.find_parent("form") if form else None
+        _rating_form[link] = (form.get("action") or "", [i.get("name") for i in form.find_all("input") if i.get("name")],
+                              oc.groups()) if form else None
     ph = re.search(r"Telef[oó]n:?\s*(\+?421\s?|0)(\d{3})\s?(\d{3})\s?(\d{3})", full)
     _seller[url] = (link, f"0{ph.group(2)}{ph.group(3)}{ph.group(4)}" if ph else "")
     if len(_detail_cache) > 300:
@@ -594,6 +599,7 @@ BLOCK_DEFAULT = {"0944809753",                 # „Peter“, Bratislava – 2×
 BAD_RATING = re.compile(r"podvod|scam|neposlal|nepošle|neposle|nekupujte|z[aá]loh\w*\s+(dopredu|vopred)|pozor\s+na|"
                         r"nedoru[cč]|okradn|zlodej", re.I)
 _rating_cache = {}
+_rating_form = {}              # odkaz -> (action formulára, názvy polí, (id1, id2, meno)) – záloha, keby GET nestačil
 RATING_TTL = 2 * 3600          # podvodníci dostanú zlé hodnotenia za pár hodín – nepamätať si „čistého“ predajcu dlho
 
 
@@ -623,6 +629,34 @@ def block_remember(phone, link, why):
         pass
 
 
+def _is_rating_page(html):
+    return bool(html) and re.search(r"hodnotenia\s+u[zž][ií]vate[lľ]a|nikto\s+zatia[lľ]", html, re.I) is not None
+
+
+def rating_page(link):
+    """Stránka hodnotení predajcu. Najprv GET s ID z onclick, keď to nie je jeho profil, odošle formulár ako prehliadač."""
+    html = fetch(link, quick=True)
+    if _is_rating_page(html):
+        return html
+    f = _rating_form.get(link)
+    if not f or time.time() < _blocked_until:
+        return None
+    action, names, (a, b, name) = f
+    data = {n: "" for n in names}
+    vals = ["rating", a, b, name]
+    keys = [n for n in names if not n.startswith("postv")][:1] + [n for n in names if n.startswith("postv")]
+    data.update(dict(zip(keys, vals)))
+    url = action if action.startswith("http") else "https://www.bazos.sk/" + action.lstrip("/") if action else link
+    try:
+        time.sleep(1.2 + random.random())
+        r = _session().post(url, data=data, headers=UA, timeout=20)
+        if r.status_code == 200 and _is_rating_page(r.text):
+            return r.text
+    except requests.RequestException:
+        pass
+    return None
+
+
 def seller_bad(url, fetch_ok=True):
     """(\"block\", dôvod) = neposielať · (\"warn\", dôvod) = poslať s varovaním · None = v poriadku.
     fetch_ok=False: len blokovaní a už známe hodnotenia (bez sťahovania – upozornenie nečaká)."""
@@ -641,7 +675,7 @@ def seller_bad(url, fetch_ok=True):
     if not fresh and not fetch_ok:
         return None
     if not fresh:
-        html = fetch(link, quick=True)
+        html = rating_page(link)
         if not html:                                           # nestiahlo sa – nepamätať si ako „čistý“, skúsi sa znova
             print(f"{time.strftime('%d.%m. %H:%M')} [!] hodnotenia sa nestiahli: {link[-60:]}", file=sys.stderr)
             return None
